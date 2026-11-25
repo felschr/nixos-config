@@ -270,24 +270,6 @@ in
       build.model = "opencode-decisions/auto";
       plan.model = "opencode-decisions/auto";
     };
-    providers = {
-      munito = {
-        name = "Munito";
-        env = [ "MUNITO_API_KEY" ];
-        package = "@opencode/ai/providers/openai-compatible";
-        settings.baseURL = "https://api.eu.munito.ai/inference/v1";
-        models = {
-          "aleph-alpha/kolibri-1".name = "Kolibri 1";
-          "deepseek-ai/deepseek-v4-flash".name = "DeepSeek V4 Flash";
-          "google/gemma-4-12b".name = "Gemma 4 12B";
-          "mistralai/mistral-small-4-119b-2603".name = "Mistral Small 4";
-          "qwen/qwen3.6-35b-a3b".name = "Qwen3.6 35B A3B";
-          "qwen/qwen3.8-27b".name = "Qwen3.8 27B";
-          "zai-org/glm-5.3-flash".name = "GLM-5.3 Flash";
-          "perplexity-ai/pplx-decider-v1.2".name = "pplx-decider-v1.2 (preview)";
-        };
-      };
-    };
     mcp.servers = {
       opentofu = {
         type = "remote";
