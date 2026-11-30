@@ -5,8 +5,6 @@ let
   browsers = [
     "mullvad-browser.desktop"
     "mullvad-browser-work.desktop"
-    "firefox.desktop"
-    "firefox-work.desktop"
     "tor-browser.desktop"
   ];
 
