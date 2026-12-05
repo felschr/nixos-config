@@ -47,6 +47,10 @@
     rocmOverrideGfx = "11.5.0";
   };
 
+  services.llama-cpp.package = pkgs.unstable.llama-cpp-rocm;
+  # same gfx override ollama needs; without it ROCm finds no device and inference falls back to CPU
+  systemd.services.llama-cpp.serviceConfig.Environment = [ "HSA_OVERRIDE_GFX_VERSION=11.5.0" ];
+
   age.secrets.firefox-site-data-exceptions = {
     file = ../../secrets/firefox/site-data-exceptions.toml.age;
     owner = "felschr";

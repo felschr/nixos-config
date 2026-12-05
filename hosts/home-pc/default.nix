@@ -64,6 +64,10 @@
     rocmOverrideGfx = "10.3.0";
   };
 
+  services.llama-cpp.package = pkgs.unstable.llama-cpp-rocm;
+  # gfx1031 is not in ROCm's supported list; same override ollama uses
+  systemd.services.llama-cpp.serviceConfig.Environment = [ "HSA_OVERRIDE_GFX_VERSION=10.3.0" ];
+
   age.secrets.firefox-site-data-exceptions = {
     file = ../../secrets/firefox/site-data-exceptions.toml.age;
     owner = "felschr";
