@@ -32,6 +32,9 @@ in
       trusted-users = [ "@wheel" ];
       substituters = nixConfig.extra-substituters;
       trusted-public-keys = nixConfig.extra-trusted-public-keys;
+      # keep desktops usable while a rebuild compiles in the background
+      max-jobs = 1;
+      cores = 12;
     };
     # both run alongside the 03:00 autoUpgrade (reboot window 03:00-05:00) and
     # hammer the same CPU/IO the upgrade build needs, so keep them apart
