@@ -1,7 +1,7 @@
 # Global instructions
 
-These are personal defaults for every repository. A project-level `AGENTS.md` or
-`CLAUDE.md` overrides anything here that conflicts with it.
+These are personal defaults for every repository. A project-level `AGENTS.md`
+overrides anything here that conflicts with it.
 
 ## Working style
 
