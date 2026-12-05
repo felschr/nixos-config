@@ -549,9 +549,12 @@ in
     # programs.opencode.cli is not in home-manager release-26.05 (this flake's pin).
     # Remove this entry once home-manager 26.11 is pinned and use the option instead.
     // {
-      ".config/opencode/cli.json".text = builtins.toJSON {
-        "$schema" = "https://opencode.ai/v2/cli.json";
-        tabs.mode = "off";
+      ".config/opencode/cli.json" = {
+        text = builtins.toJSON {
+          "$schema" = "https://opencode.ai/v2/cli.json";
+          tabs.mode = "off";
+        };
+        force = true;
       };
     }
     // lib.genAttrs globalInstructionPaths (_: {
