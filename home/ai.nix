@@ -205,11 +205,63 @@ let
       } "$@"
     '';
 
-  # defaults: the plain agent commands resolve to the nono sandbox wrappers
-  # (`opencode` never existed on PATH before — llm-agents installs `opencode2`)
-  opencode = mkNono "opencode" "nolabs-ai/opencode" "${opencodeBin}/bin/opencode" [
-    "--standalone"
-  ];
+  # TUI commands keep --standalone; client commands reach the shared service.
+  # systemctl is checked before nono because the sandbox cannot reach the user bus.
+  opencode = pkgs.writeShellScriptBin "opencode" ''
+    nono_flags="--allow-cwd --allow-file /dev/ptmx"
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --nono-*) nono_flags="''${nono_flags} --''${1#--nono-}"; shift ;;
+        *) break ;;
+      esac
+    done
+    # ~/.ssh is hidden in the sandbox; these act like git -c, so -S still signs.
+    export GIT_CONFIG_COUNT=2
+    export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
+    export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
+
+    subcommand=""
+    skip_value=""
+    for arg in "$@"; do
+      if [ -n "$skip_value" ]; then
+        skip_value=""
+        continue
+      fi
+      case "$arg" in
+        --server|--session|-s|--prompt|--url) skip_value="$arg" ;;
+        --server=*|--session=*|--prompt=*|--url=*) ;;
+        -*) ;;
+        *) subcommand="$arg"; break ;;
+      esac
+    done
+    case "$subcommand" in
+      pair|service|machine)
+        if ! systemctl --user is-active --quiet opencode-service; then
+          echo "opencode: opencode-service is not running; start it with: systemctl --user start opencode-service" >&2
+          exit 1
+        fi
+        set -- ${opencodeBin}/bin/opencode "$@"
+        ;;
+      *)
+        set -- ${opencodeBin}/bin/opencode --standalone "$@"
+        ;;
+    esac
+    exec ${nono}/bin/nono run $nono_flags --profile nolabs-ai/opencode -- "$@"
+  '';
+
+  # Fails until tailscaled has an IP so systemd retries; never widens the bind.
+  opencodeService = pkgs.writeShellScriptBin "opencode-service" ''
+    # Same signing defaults as mkNono.
+    export GIT_CONFIG_COUNT=2
+    export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
+    export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
+    ip="$(/run/current-system/sw/bin/tailscale ip -4 2>/dev/null || true)"
+    if [ -z "$ip" ]; then
+      echo "opencode-service: no tailnet IPv4 address yet, retrying" >&2
+      exit 1
+    fi
+    exec ${nono}/bin/nono run --allow-cwd --allow-file /dev/ptmx --profile nolabs-ai/opencode -- ${opencodeBin}/bin/opencode serve --service --hostname "$ip"
+  '';
   claude = mkNono "claude" "nolabs-ai/claude" "${llmAgents.claude-code}/bin/claude" [ ];
   goose = mkNono "goose" "nolabs-ai/goose" "${llmAgents.goose-cli}/bin/goose" [ ];
   omp = mkNono "omp" "nolabs-ai/omp" "${llmAgents.omp}/bin/omp" [ ];
@@ -484,6 +536,18 @@ in
 
     # Safety net: omp also scans ~/.agents/skills.
     skills.ignoredSkills = jevSkills;
+  };
+
+  # WorkingDirectory pins the nono cwd grant; $HOME would widen it and break deny rules.
+  systemd.user.services.opencode-service = {
+    Unit.Description = "OpenCode shared service (nono sandbox)";
+    Service = {
+      ExecStart = "${opencodeService}/bin/opencode-service";
+      WorkingDirectory = "/etc/nixos";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+    Install.WantedBy = [ "default.target" ];
   };
 
   # OpenCode installs every pinned plugin revision into its own npm tree under
