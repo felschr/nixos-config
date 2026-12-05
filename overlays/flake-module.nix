@@ -5,7 +5,12 @@
     overlays.default = final: prev: {
       unstable = import inputs.nixpkgs-unstable {
         inherit (prev.stdenv.hostPlatform) system;
-        config.allowUnfree = true;
+        config = {
+          allowUnfree = true;
+          # zotero needs the prebuilt Firefox 140 ESR, EOL 2026-10-13 (nixpkgs#595059)
+          # TODO: remove once zotero ships with a maintained Firefox ESR (zotero 11, ESR 153)
+          permittedInsecurePackages = [ "firefox-esr-140-bin-unwrapped-140.17.0esr" ];
+        };
       };
       inherit (inputs.self.packages.${prev.stdenv.hostPlatform.system}) deconz;
       vimPlugins = prev.vimPlugins // final.callPackage ../pkgs/vim-plugins { inherit inputs; };
