@@ -77,7 +77,7 @@
     ledger-live-desktop
     unstable.portfolio
     bottles
-    zotero
+    unstable.zotero
     newsflash
     emblem
   ];

@@ -67,7 +67,7 @@ with pkgs;
     # unstable.alpaca TODO broken
 
     # other
-    zotero
+    unstable.zotero
     emblem
   ];
 
