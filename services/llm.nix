@@ -5,22 +5,55 @@
   lib,
   ...
 }:
-
+let
+  llamaModel = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf";
+    hash = "sha256-y98/qdxQpBJJd5gPN9pPH6dksM/oANJ1zUPSbOKoGvQ=";
+  };
+  gemmaModel = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q8_0.gguf";
+    hash = "sha256-SQCOfMftrfFUyHSJBKie6G62kF0iCqxWj2t7kspqoMY=";
+  };
+in
 {
   disabledModules = [
     "services/misc/ollama.nix"
     "services/misc/open-webui.nix"
+    "services/misc/llama-cpp.nix"
   ];
 
   imports = [
     "${inputs.nixpkgs-unstable}/nixos/modules/services/misc/ollama.nix"
     "${inputs.nixpkgs-unstable}/nixos/modules/services/misc/open-webui.nix"
+    "${inputs.nixpkgs-unstable}/nixos/modules/services/misc/llama-cpp.nix"
   ];
 
   services.ollama = {
     enable = true;
     package = lib.mkDefault pkgs.unstable.ollama-vulkan;
     host = "0.0.0.0";
+  };
+
+  services.llama-cpp = {
+    enable = true;
+    package = lib.mkDefault pkgs.unstable.llama-cpp-vulkan;
+    settings = {
+      host = "0.0.0.0";
+      port = 8080;
+      # router mode loads the model on the first request; sleep-idle-seconds unloads it again
+      "sleep-idle-seconds" = 600;
+      "models-preset" = pkgs.writeText "llama-cpp-models.ini" ''
+        version = 1
+
+        [ggml-org/gemma-4-E4B-it-GGUF:Q8_0]
+        model = ${gemmaModel}
+        load-on-startup = false
+
+        [Inkling-2-Mini-IQ4_NL]
+        model = ${llamaModel}
+        load-on-startup = false
+      '';
+    };
   };
 
   services.open-webui = {

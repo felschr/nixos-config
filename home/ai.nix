@@ -265,6 +265,32 @@ in
     # Nix-linked skills never change, and watching them fails with
     # "watcher backend not supported"
     watcher.ignore = [ "**/.config/opencode/skills/**" ];
+    # local llama-server (services/llm.nix); only reachable on hosts that run it.
+    # custom provider id avoids OpenCode's vllm discovery, which expects fields
+    # llama.cpp does not report; the model must be listed explicitly anyway
+    providers.local = {
+      name = "Local";
+      package = "@opencode/ai/providers/openai-compatible";
+      settings.baseURL = "http://127.0.0.1:8080/v1";
+      models."Inkling-2-Mini-IQ4_NL" = {
+        name = "Inkling 2 Mini (IQ4_NL)";
+        capabilities = {
+          tools = true;
+          input = [ "text" ];
+          output = [ "text" ];
+        };
+        limit.context = 1048576;
+      };
+      models."ggml-org/gemma-4-E4B-it-GGUF:Q8_0" = {
+        name = "Run Gemma 4 E4B";
+        capabilities = {
+          tools = true;
+          input = [ "text" ];
+          output = [ "text" ];
+        };
+        limit.context = 131072;
+      };
+    };
     # primary agents rest on the Auto entry, so jev routes each turn
     agents = {
       build.model = "opencode-decisions/auto";
