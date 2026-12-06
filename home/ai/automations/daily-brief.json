@@ -9,6 +9,6 @@
   },
   "action": {
     "type": "prompt",
-    "prompt": "Write a concise daily brief for this notes project: summarize the most relevant open tasks and recent changes, with links to the relevant notes."
+    "prompt": "Run the daily brief via ./.scripts/hub/brief from the vault."
   }
 }
