@@ -4,7 +4,7 @@ use hmac::{Hmac, Mac};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use sha2::Sha256;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -12,11 +12,11 @@ use std::net::SocketAddr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -38,7 +38,7 @@ struct Config {
 struct Backend {
     port: u16,
     // Held so the backend process lives as long as the proxy.
-    _child: Child,
+    child: Child,
 }
 
 struct State {
@@ -143,6 +143,46 @@ fn random_id() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn stream_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::builder()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout_read(Duration::from_secs(60))
+            .build()
+    })
+}
+
+fn request_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::builder()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30))
+            .build()
+    })
+}
+
+/// Profiles are registry-managed, so a fresh host has no `nolabs-ai/opencode`
+/// profile yet. Pull it lazily instead of requiring a manual step per host.
+fn ensure_nono_profile(config: &Config) -> Result<(), String> {
+    let output = Command::new(&config.nono)
+        .args(["profile", "list"])
+        .output()
+        .map_err(|error| format!("cannot list nono profiles: {error}"))?;
+    if String::from_utf8_lossy(&output.stdout).contains("nolabs-ai/opencode") {
+        return Ok(());
+    }
+    let status = Command::new(&config.nono)
+        .args(["pull", "nolabs-ai/opencode", "--silent"])
+        .status()
+        .map_err(|error| format!("cannot pull nono profile: {error}"))?;
+    if !status.success() {
+        return Err("cannot pull nono profile nolabs-ai/opencode".into());
+    }
+    Ok(())
+}
+
 fn register(config: &Config) {
     let info = json!({
         "id": random_id(),
@@ -192,7 +232,8 @@ fn backend_port(state: &Arc<State>, directory: &Path) -> Result<u16, String> {
     if let Some(backend) = state.backends.lock().unwrap().get(directory) {
         return Ok(backend.port);
     }
-    let config = &state.config;
+    let config = state.config.clone();
+    ensure_nono_profile(&config)?;
     let port = state.next_port.fetch_add(1, Ordering::SeqCst);
     let child = Command::new(&config.nono)
         .args([
@@ -220,14 +261,16 @@ fn backend_port(state: &Arc<State>, directory: &Path) -> Result<u16, String> {
         .backends
         .lock()
         .unwrap()
-        .insert(directory.to_path_buf(), Backend { port, _child: child });
+        .insert(directory.to_path_buf(), Backend { port, child });
     for _ in 0..200 {
         let url = format!("http://127.0.0.1:{port}/api/info");
-        if let Ok(response) = ureq::get(&url)
+        if let Ok(response) = request_agent()
+            .get(&url)
             .set("Authorization", &basic(&config.password))
             .call()
         {
             if response.status() == 200 {
+                notify_backend(port);
                 return Ok(port);
             }
         }
@@ -323,17 +366,60 @@ fn respond_stream(request: Request, response: ureq::Response, method: &str) {
     }
 }
 
+const EVENT_QUEUE: usize = 1024;
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+const SEEN_LIMIT: usize = 4096;
+
 enum Up {
     /// A backend's `server.connected` frame, held back so the client sees one.
     Connected(u16, String),
     Bytes(Vec<u8>),
+    /// An upstream stream ended; the client must reconnect to get a fresh view.
+    Eof(u16),
+}
+
+/// Bounded history of already-forwarded space events, so catch-up replayed by
+/// two backends sharing the DB is delivered to the client only once.
+struct Seen {
+    keys: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl Seen {
+    fn new() -> Self {
+        Self {
+            keys: HashSet::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn insert(&mut self, key: String) -> bool {
+        if !self.keys.insert(key.clone()) {
+            return false;
+        }
+        self.order.push_back(key.clone());
+        if self.order.len() > SEEN_LIMIT {
+            if let Some(old) = self.order.pop_front() {
+                self.keys.remove(&old);
+            }
+        }
+        true
+    }
 }
 
 /// One client's multiplexed `/api/event` connection: which backend carries
-/// which stream ID, and the channel feeding the downstream writer.
+/// which stream ID, and the bounded channel feeding the downstream writer.
 struct EventFan {
+    id: String,
+    path: String,
+    config: Arc<Config>,
     streams: Mutex<HashMap<u16, String>>,
-    sender: mpsc::Sender<Up>,
+    ports: Mutex<HashSet<u16>>,
+    sender: mpsc::SyncSender<Up>,
+    seen: Mutex<Seen>,
+    /// Last space subscription, replayed to backends that appear later.
+    subscription: Mutex<Option<(String, Value)>>,
+    alive: AtomicBool,
 }
 
 /// A client's visible stream ID points at its fan, so space subscriptions can
@@ -343,28 +429,133 @@ fn event_clients() -> &'static Mutex<HashMap<String, Arc<EventFan>>> {
     CLIENTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Extracts the stream ID from the first `server.connected` frame in `buffer`,
-/// with the offset just past the frame's blank-line end.
-fn first_stream_frame(buffer: &[u8]) -> Option<(String, usize)> {
-    let marker = buffer.windows(16).position(|window| window == b"server.connected")?;
-    let mut end = marker;
-    loop {
-        if end + 1 >= buffer.len() {
-            return None;
-        }
-        end += 1;
-        if buffer[end] == b'\n' && buffer[end - 1] == b'\n' {
-            end += 1;
-            break;
+fn live_fans() -> &'static Mutex<HashMap<String, Arc<EventFan>>> {
+    static FANS: OnceLock<Mutex<HashMap<String, Arc<EventFan>>>> = OnceLock::new();
+    FANS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Drop the whole client when its queue is full or the downstream is gone.
+fn send(fan: &EventFan, message: Up) -> bool {
+    match fan.sender.try_send(message) {
+        Ok(()) => true,
+        Err(_) => {
+            fan.alive.store(false, Ordering::Relaxed);
+            false
         }
     }
-    let needle = b"\"stream\":\"";
-    let start = buffer[..end]
-        .windows(10)
-        .position(|window| window == needle)?
-        + 10;
-    let stop = buffer[start..end].iter().position(|byte| *byte == b'"')? + start;
-    Some((String::from_utf8_lossy(&buffer[start..stop]).into_owned(), end))
+}
+
+impl EventFan {
+    /// Start one reader per backend, including backends created after this
+    /// client opened its event stream.
+    fn track(self: &Arc<Self>, port: u16) {
+        if !self.ports.lock().unwrap().insert(port) {
+            return;
+        }
+        let fan = self.clone();
+        let config = self.config.clone();
+        let path = self.path.clone();
+        thread::spawn(move || read_events(port, &config, &path, fan));
+    }
+}
+
+/// Include a backend created after clients opened their streams.
+fn notify_backend(port: u16) {
+    let fans: Vec<Arc<EventFan>> = live_fans().lock().unwrap().values().cloned().collect();
+    for fan in fans {
+        fan.track(port);
+    }
+}
+
+/// Split `pending` into complete SSE frames; a frame ends at a blank line and
+/// is forwarded with its terminator intact.
+fn take_frames(pending: &mut Vec<u8>) -> Vec<Vec<u8>> {
+    let mut frames = Vec::new();
+    loop {
+        let end = pending.iter().enumerate().find_map(|(index, byte)| {
+            if *byte != b'\n' || index == 0 {
+                return None;
+            }
+            if pending[index - 1] == b'\n' {
+                Some(index + 1)
+            } else if index >= 3
+                && pending[index - 1] == b'\r'
+                && pending[index - 2] == b'\n'
+                && pending[index - 3] == b'\r'
+            {
+                Some(index + 1)
+            } else {
+                None
+            }
+        });
+        let Some(end) = end else {
+            break;
+        };
+        frames.push(pending.drain(..end).collect());
+    }
+    frames
+}
+
+/// Decode a frame's `data:` lines as JSON. SSE comments have no data line and
+/// are therefore not treated as events.
+fn frame_json(frame: &[u8]) -> Option<Value> {
+    let mut data = Vec::new();
+    for line in frame.split(|byte| *byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if let Some(rest) = line.strip_prefix(b"data:") {
+            let rest = rest.strip_prefix(b" ").unwrap_or(rest);
+            if !data.is_empty() {
+                data.push(b'\n');
+            }
+            data.extend_from_slice(rest);
+        }
+    }
+    if data.is_empty() {
+        return None;
+    }
+    serde_json::from_slice(&data).ok()
+}
+
+/// Space events replayed by several backends share the same DB, so identify
+/// them by space and revision before forwarding.
+fn space_key(value: &Value) -> Option<String> {
+    let event = value["type"].as_str()?;
+    if !event.starts_with("experimental.space.") {
+        return None;
+    }
+    let space = value["data"]["space"].as_str()?;
+    Some(match event {
+        "experimental.space.updated" | "experimental.space.deleted" => {
+            format!("{event}:{space}:{}", value["data"]["revision"])
+        }
+        _ => format!("{event}:{space}"),
+    })
+}
+
+/// Deliver one subscription to every stream currently known to a fan. Callers
+/// hold `streams` so registration and subscription cannot race.
+fn deliver_locked(
+    streams: &HashMap<u16, String>,
+    path: &str,
+    spaces: &Value,
+    password: &str,
+) -> bool {
+    let mut delivered = 0;
+    for (port, upstream) in streams {
+        let payload = json!({ "stream": upstream, "spaces": spaces });
+        let url = format!("http://127.0.0.1:{port}{path}");
+        if let Ok(response) = request_agent()
+            .post(&url)
+            .set("Authorization", &basic(password))
+            .set("Content-Type", "application/json")
+            .send_string(&payload.to_string())
+        {
+            if response.status() < 300 {
+                delivered += 1;
+            }
+        }
+    }
+    delivered == streams.len()
 }
 
 fn write_chunk(out: &mut dyn Write, data: &[u8]) -> bool {
@@ -383,6 +574,7 @@ fn write_chunk(out: &mut dyn Write, data: &[u8]) -> bool {
 /// Streams every backend's `/api/event` into one downstream connection and
 /// synthesizes a single `server.connected` from the first backend to answer.
 fn respond_events(request: Request, state: Arc<State>, path: &str) {
+    let config = state.config.clone();
     let ports: Vec<u16> = {
         let backends = state.backends.lock().unwrap();
         backends.values().map(|backend| backend.port).collect()
@@ -391,16 +583,24 @@ fn respond_events(request: Request, state: Arc<State>, path: &str) {
         respond_json(request, 503, json!({ "error": "no backends running" }));
         return;
     }
-    let (sender, receiver) = mpsc::channel::<Up>();
+    let (sender, receiver) = mpsc::sync_channel(EVENT_QUEUE);
     let fan = Arc::new(EventFan {
+        id: random_id(),
+        path: path.to_owned(),
+        config: config.clone(),
         streams: Mutex::new(HashMap::new()),
+        ports: Mutex::new(HashSet::new()),
         sender,
+        seen: Mutex::new(Seen::new()),
+        subscription: Mutex::new(None),
+        alive: AtomicBool::new(true),
     });
+    live_fans()
+        .lock()
+        .unwrap()
+        .insert(fan.id.clone(), fan.clone());
     for port in ports {
-        let fan = fan.clone();
-        let config = state.config.clone();
-        let path = path.to_owned();
-        thread::spawn(move || read_events(port, &config, &path, fan));
+        fan.track(port);
     }
 
     let mut out = request.into_writer();
@@ -411,13 +611,30 @@ fn respond_events(request: Request, state: Arc<State>, path: &str) {
     let _ = out.flush();
 
     let mut visible: Option<String> = None;
-    for message in receiver {
+    let started = Instant::now();
+    loop {
+        let message = match receiver.recv_timeout(Duration::from_secs(1)) {
+            Ok(message) => message,
+            Err(RecvTimeoutError::Timeout) => {
+                if !fan.alive.load(Ordering::Relaxed)
+                    || (visible.is_none() && started.elapsed() >= FIRST_FRAME_TIMEOUT)
+                {
+                    break;
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         match message {
             Up::Connected(port, stream) => {
-                fan.streams
-                    .lock()
-                    .unwrap()
-                    .insert(port, stream.clone());
+                {
+                    let mut streams = fan.streams.lock().unwrap();
+                    streams.insert(port, stream.clone());
+                    let subscription = fan.subscription.lock().unwrap().clone();
+                    if let Some((path, spaces)) = subscription {
+                        deliver_locked(&streams, &path, &spaces, &config.password);
+                    }
+                }
                 if visible.is_none() {
                     visible = Some(stream.clone());
                     event_clients()
@@ -429,7 +646,7 @@ fn respond_events(request: Request, state: Arc<State>, path: &str) {
                         .map(|duration| duration.as_millis())
                         .unwrap_or(0);
                     let frame = format!(
-                        "data: {{\"id\":\"{}\",\"created\":{},\"type\":\"server.connected\",\"data\":{{\"stream\":\"{}\"}}}}\n\n",
+                        "data: {{\"id\":\"evt_{}\",\"created\":{},\"type\":\"server.connected\",\"data\":{{\"stream\":\"{}\"}}}}\n\n",
                         random_id(),
                         created,
                         stream
@@ -444,8 +661,26 @@ fn respond_events(request: Request, state: Arc<State>, path: &str) {
                     break;
                 }
             }
+            Up::Eof(port) => {
+                fan.streams.lock().unwrap().remove(&port);
+                // Drop the dead backend so the next request spawns a fresh one
+                // instead of handing every reconnecting client a broken stream.
+                let mut backends = state.backends.lock().unwrap();
+                let directories: Vec<PathBuf> = backends
+                    .iter()
+                    .filter(|(_, backend)| backend.port == port)
+                    .map(|(directory, _)| directory.clone())
+                    .collect();
+                for directory in directories {
+                    if let Some(mut backend) = backends.remove(&directory) {
+                        let _ = backend.child.kill();
+                    }
+                }
+                break;
+            }
         }
     }
+    live_fans().lock().unwrap().remove(&fan.id);
     if let Some(stream) = visible {
         event_clients().lock().unwrap().remove(&stream);
     }
@@ -455,14 +690,17 @@ fn respond_events(request: Request, state: Arc<State>, path: &str) {
 /// frame is reported through the channel instead of forwarded.
 fn read_events(port: u16, config: &Config, path: &str, fan: Arc<EventFan>) {
     let url = format!("http://127.0.0.1:{port}{path}");
-    let Ok(response) = ureq::get(&url)
+    let Ok(response) = stream_agent()
+        .get(&url)
         .set("Authorization", &basic(&config.password))
         .set("Accept", "text/event-stream")
         .call()
     else {
+        send(&fan, Up::Eof(port));
         return;
     };
     if response.status() != 200 {
+        send(&fan, Up::Eof(port));
         return;
     }
     let mut reader = response.into_reader();
@@ -471,38 +709,51 @@ fn read_events(port: u16, config: &Config, path: &str, fan: Arc<EventFan>) {
     let mut sniffing = true;
     loop {
         let count = match reader.read(&mut buffer) {
-            Ok(0) => break,
+            Ok(0) | Err(_) => break,
             Ok(count) => count,
-            Err(_) => break,
         };
-        if sniffing {
-            pending.extend_from_slice(&buffer[..count]);
-            match first_stream_frame(&pending) {
-                Some((stream, end)) => {
-                    sniffing = false;
-                    let _ = fan.sender.send(Up::Connected(port, stream));
-                    let rest = pending.split_off(end);
-                    if !rest.is_empty() {
-                        let _ = fan.sender.send(Up::Bytes(rest));
+        pending.extend_from_slice(&buffer[..count]);
+        for frame in take_frames(&mut pending) {
+            if sniffing {
+                let stream = frame_json(&frame)
+                    .and_then(|value| value["data"]["stream"].as_str().map(str::to_owned));
+                match stream {
+                    Some(stream) => {
+                        sniffing = false;
+                        if !send(&fan, Up::Connected(port, stream)) {
+                            return;
+                        }
                     }
-                    pending.clear();
+                    // SSE keepalive comments carry no JSON; wait for the real
+                    // first frame. Anything else has no usable stream ID.
+                    None if frame.first() == Some(&b':') => {}
+                    None => {
+                        send(&fan, Up::Eof(port));
+                        return;
+                    }
                 }
-                None if pending.len() > 64 * 1024 => {
-                    sniffing = false;
-                    let _ = fan.sender.send(Up::Bytes(std::mem::take(&mut pending)));
-                }
-                None => {}
+                continue;
             }
-            continue;
+            if let Some(value) = frame_json(&frame) {
+                if let Some(key) = space_key(&value) {
+                    if !fan.seen.lock().unwrap().insert(key) {
+                        continue;
+                    }
+                }
+            }
+            if !send(&fan, Up::Bytes(frame)) {
+                return;
+            }
         }
-        if fan.sender.send(Up::Bytes(buffer[..count].to_vec())).is_err() {
+        if pending.len() > 1024 * 1024 {
             break;
         }
     }
+    send(&fan, Up::Eof(port));
 }
 
 /// Fans a space subscription out to every backend the client's stream covers,
-/// because each backend only delivers to streams opened on itself.
+/// and remembers it so backends created later receive it too.
 fn fan_space(request: Request, config: &Config, path: &str, body: &[u8]) {
     let value = serde_json::from_slice::<Value>(body).unwrap_or(json!({}));
     let Some(stream) = value["stream"].as_str().map(|value| value.to_owned()) else {
@@ -513,31 +764,20 @@ fn fan_space(request: Request, config: &Config, path: &str, body: &[u8]) {
         respond_json(request, 400, json!({ "error": "unknown stream" }));
         return;
     };
-    let targets: Vec<(u16, String)> = fan
-        .streams
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(port, stream)| (*port, stream.clone()))
-        .collect();
-    let mut delivered = false;
-    for (port, upstream) in targets {
-        let url = format!("http://127.0.0.1:{port}{path}");
-        let payload = json!({ "stream": upstream, "spaces": value["spaces"] });
-        if let Ok(response) = ureq::post(&url)
-            .set("Authorization", &basic(&config.password))
-            .set("Content-Type", "application/json")
-            .send_string(&payload.to_string())
-        {
-            if response.status() < 300 {
-                delivered = true;
-            }
-        }
-    }
+    let spaces = value["spaces"].clone();
+    let delivered = {
+        let streams = fan.streams.lock().unwrap();
+        *fan.subscription.lock().unwrap() = Some((path.to_owned(), spaces.clone()));
+        deliver_locked(&streams, path, &spaces, &config.password)
+    };
     if delivered {
         respond_empty(request, 204);
     } else {
-        respond_json(request, 400, json!({ "error": "no backend accepted the subscription" }));
+        respond_json(
+            request,
+            400,
+            json!({ "error": "not all backends accepted the subscription" }),
+        );
     }
 }
 
@@ -673,6 +913,55 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&output).into_owned()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_frames_and_keeps_terminators() {
+        let mut pending = b"data: first\n\ndata: second\r\n\r\n: keepalive\n\n".to_vec();
+        let frames = take_frames(&mut pending);
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0].as_slice(), b"data: first\n\n");
+        assert_eq!(frames[1].as_slice(), b"data: second\r\n\r\n");
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn decodes_data_and_ignores_comments() {
+        let frame = b"data: {\"type\":\"server.connected\",\"data\":{\"stream\":\"s\"}}\n\n";
+        assert_eq!(frame_json(frame).unwrap()["data"]["stream"], "s");
+        assert!(frame_json(b": keepalive\n\n").is_none());
+    }
+
+    #[test]
+    fn space_events_are_keyed_by_revision() {
+        let value: Value = serde_json::from_str(
+            r#"{"type":"experimental.space.updated","data":{"space":"notes","revision":3}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            space_key(&value).unwrap(),
+            "experimental.space.updated:notes:3"
+        );
+        let other: Value =
+            serde_json::from_str(r#"{"type":"session.updated","data":{"space":"notes"}}"#)
+                .unwrap();
+        assert!(space_key(&other).is_none());
+    }
+
+    #[test]
+    fn seen_is_bounded_and_deduplicates() {
+        let mut seen = Seen::new();
+        assert!(seen.insert("a".into()));
+        assert!(!seen.insert("a".into()));
+        for index in 0..SEEN_LIMIT + 10 {
+            seen.insert(index.to_string());
+        }
+        assert!(seen.keys.len() <= SEEN_LIMIT);
+    }
+}
+
 fn main() {
     let host = required("OPENCODE_PROXY_HOST");
     let port: u16 = env::var("OPENCODE_PROXY_PORT")
@@ -685,13 +974,19 @@ fn main() {
     );
     let state_home = env_path("XDG_STATE_HOME", home().join(".local/state"));
     let data_home = env_path("XDG_DATA_HOME", home().join(".local/share"));
-    let default_dir = fs::canonicalize(required("OPENCODE_PROXY_DEFAULT_DIR"))
-        .expect("default workspace does not exist");
     let allowed = required("OPENCODE_PROXY_ALLOW")
         .lines()
-        .filter(|line| !line.trim().is_empty())
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
         .filter_map(|line| fs::canonicalize(line).ok())
         .collect::<Vec<_>>();
+    let default_dir = env::var_os("OPENCODE_PROXY_DEFAULT_DIR")
+        .map(PathBuf::from)
+        .and_then(|path| fs::canonicalize(path).ok())
+        .or_else(|| allowed.first().cloned());
+    let Some(default_dir) = default_dir else {
+        panic!("no usable workspace: OPENCODE_PROXY_DEFAULT_DIR is missing and OPENCODE_PROXY_ALLOW has no existing directory");
+    };
     let password = read_password(&config_file);
     let version = read_version(&required("OPENCODE_PROXY_OPENCODE"));
     let config = Arc::new(Config {

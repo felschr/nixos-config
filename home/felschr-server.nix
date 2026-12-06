@@ -9,6 +9,7 @@
   imports = [
     ./base.nix
     ./shell
+    ./ai.nix
     ./editors/lsp.nix
     ./editors/helix
     ./ssh.nix

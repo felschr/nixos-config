@@ -52,6 +52,9 @@ in
   age.secrets.cloudflare.file = ../../secrets/cloudflare.age;
   age.secrets.hostKey.file = ../../secrets/home-server/hostKey.age;
 
+  # Keep the opencode proxy's user service alive after logout and across reboots.
+  users.users.felschr.linger = true;
+
   networking.domain = "home.felschr.com";
 
   networking.firewall.allowedTCPPorts = [

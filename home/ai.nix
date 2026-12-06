@@ -257,8 +257,24 @@ let
     export OPENCODE_PROXY_HOST="$ip"
     export OPENCODE_PROXY_OPENCODE="${opencodeBin}/bin/opencode"
     export OPENCODE_PROXY_NONO="${nono}/bin/nono"
-    export OPENCODE_PROXY_DEFAULT_DIR="/etc/nixos"
-    export OPENCODE_PROXY_ALLOW="${lib.concatStringsSep "\n" proxyWorkspaces}"
+    # Workspaces missing on this host are skipped; the first existing one is
+    # the default backend's cwd.
+    default_dir=""
+    allow=""
+    for dir in ${lib.concatStringsSep " " (map lib.escapeShellArg proxyWorkspaces)}; do
+      if [ -d "$dir" ]; then
+        if [ -z "$default_dir" ]; then
+          default_dir="$dir"
+        fi
+        allow="''${allow}''${dir}"$'\n'
+      fi
+    done
+    if [ -z "$default_dir" ]; then
+      echo "opencode-proxy: none of the workspaces exist" >&2
+      exit 1
+    fi
+    export OPENCODE_PROXY_DEFAULT_DIR="$default_dir"
+    export OPENCODE_PROXY_ALLOW="$allow"
     exec ${opencodeProxyBin}/bin/opencode-proxy
   '';
   claude = mkNono "claude" "nolabs-ai/claude" "${llmAgents.claude-code}/bin/claude" [ ];
