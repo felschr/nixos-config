@@ -308,6 +308,93 @@ let
 
   # Personal global rules, tracked once and linked to each agent's user-level
   # rules path. Project-level AGENTS.md/CLAUDE.md still wins where present.
+  opencodeAutomationSeeder = pkgs.writeShellScript "opencode-automation-seed" ''
+    set -eu
+    jq="${pkgs.jq}/bin/jq"
+    curl="${pkgs.curl}/bin/curl"
+    cat="${pkgs.coreutils}/bin/cat"
+    sleep="${pkgs.coreutils}/bin/sleep"
+    seq="${pkgs.coreutils}/bin/seq"
+    basename="${pkgs.coreutils}/bin/basename"
+    mkdir="${pkgs.coreutils}/bin/mkdir"
+
+    state="$HOME/.local/state/opencode/service.json"
+    config="$HOME/.config/opencode/service.json"
+    [ -f "$state" ] && [ -f "$config" ] || exit 0
+    host="$($cat /etc/hostname)"
+    url="$($jq -r .url "$state")"
+    auth="opencode:$($jq -r .password "$config")"
+
+    for file in "$HOME/.config/opencode/automations"/*.json; do
+      [ -f "$file" ] || continue
+      owner="$($jq -r '.host // empty' "$file")"
+      [ -z "$owner" ] || [ "$owner" = "$host" ] || continue
+
+      name="$($jq -r '.name' "$file")"
+      dir="$($jq -r '.directory' "$file")"
+      ready=0
+      for _ in $($seq 1 30); do
+        if "$curl" -fsS -u "$auth" "$url/api/info" >/dev/null 2>&1; then
+          ready=1
+          break
+        fi
+        "$sleep" 2
+      done
+      [ "$ready" = 1 ] || {
+        echo "opencode automation seed: proxy did not become ready" >&2
+        exit 1
+      }
+
+      # Sessions come and go, so never pin one in the repo. Keep the chosen
+      # session id in local state and replace it once it disappears.
+      session_state="$HOME/.local/state/opencode/automation-sessions"
+      session_file="$session_state/$("$basename" "$file" .json)"
+      session_id=""
+      if [ -f "$session_file" ]; then
+        candidate="$("$cat" "$session_file")"
+        code="$("$curl" -s -o /dev/null -w '%{http_code}' -u "$auth" "$url/api/session/$candidate")"
+        if [ "$code" = 200 ]; then
+          session_id="$candidate"
+        fi
+      fi
+      if [ -z "$session_id" ]; then
+        session="$("$curl" -fsS -u "$auth" -H 'Content-Type: application/json' \
+          -H "x-opencode-directory: $dir" \
+          --data-binary "$("$jq" -n --arg dir "$dir" --arg title "$name" \
+            '{location:{directory:$dir},title:$title}')" \
+          "$url/api/session")"
+        session_id="$("$jq" -r .data.id <<<"$session")"
+        "$mkdir" -p "$session_state"
+        printf '%s\n' "$session_id" > "$session_file"
+      fi
+      payload="$("$jq" --arg sid "$session_id" \
+        'del(.host, .id) | .sessionID = $sid | .action.to = {"session": $sid}' "$file")"
+      list="$("$curl" -fsS -u "$auth" "$url/api/experimental/automation")"
+      existing="$(printf '%s' "$list" | "$jq" -c \
+        --arg name "$name" --arg dir "$dir" \
+        '[.data[]? | select(.name == $name and .directory == $dir)] | first // empty')"
+
+      if [ -n "$existing" ]; then
+        same="$("$jq" -n --argjson want "$payload" --argjson have "$existing" '
+          $want.trigger == $have.trigger
+          and $want.action.type == $have.action.type
+          and $want.action.prompt == $have.action.prompt
+          and (($want.sessionID // null) == ($have.sessionID // null))
+          and $want.directory == $have.directory')"
+        if [ "$same" = true ]; then
+          continue
+        fi
+        id="$("$jq" -r .id <<<"$existing")"
+        "$curl" -fsS -u "$auth" -X DELETE \
+          "$url/api/experimental/automation/$id" >/dev/null
+      fi
+
+      printf '%s' "$payload" | "$curl" -fsS -u "$auth" \
+        -H 'Content-Type: application/json' -H "x-opencode-directory: $dir" \
+        --data-binary @- "$url/api/experimental/automation" >/dev/null
+    done
+  '';
+
   globalInstructions = ./ai/AGENTS.md;
   globalInstructionPaths = [
     ".agents/AGENTS.md" # generic agent dir, picked up by omp's .agent/.agents scan
@@ -559,6 +646,24 @@ in
       ExecStart = "${opencodeProxy}/bin/opencode-proxy";
       Restart = "on-failure";
       RestartSec = 5;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  # The JSON files are symlinked on every host; each one's `host` field decides
+  # where the API actually creates it. OpenCode stores automations only in its
+  # SQLite DB, so there is no config file the proxy could read instead.
+  xdg.configFile."opencode/automations/daily-brief.json".source = ./ai/automations/daily-brief.json;
+
+  systemd.user.services.opencode-automation-seed = {
+    Unit = {
+      Description = "Ensure declarative OpenCode automations";
+      After = [ "opencode-proxy.service" ];
+      Wants = [ "opencode-proxy.service" ];
+    };
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${opencodeAutomationSeeder}";
     };
     Install.WantedBy = [ "default.target" ];
   };

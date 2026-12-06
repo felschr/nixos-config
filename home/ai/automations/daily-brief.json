@@ -1,0 +1,14 @@
+{
+  "host": "cmdframe",
+  "directory": "/home/felschr/dev/notes",
+  "name": "Daily brief",
+  "trigger": {
+    "type": "cron",
+    "cron": "0 9 * * *",
+    "tz": "Europe/Berlin"
+  },
+  "action": {
+    "type": "prompt",
+    "prompt": "Write a concise daily brief for this notes project: summarize the most relevant open tasks and recent changes, with links to the relevant notes."
+  }
+}

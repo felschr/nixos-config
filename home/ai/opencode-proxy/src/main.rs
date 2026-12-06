@@ -1,7 +1,7 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use hmac::{Hmac, Mac};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags};
 use serde_json::{json, Value};
 use sha2::Sha256;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -44,6 +44,7 @@ struct Backend {
 struct State {
     config: Arc<Config>,
     backends: Mutex<HashMap<PathBuf, Backend>>,
+    spawning: Mutex<HashSet<PathBuf>>,
     next_port: AtomicU16,
 }
 
@@ -213,25 +214,437 @@ fn allowed_directory(config: &Config, value: &str) -> Option<PathBuf> {
         .then_some(path)
 }
 
-fn session_directory(config: &Config, session_id: &str) -> Option<String> {
+fn read_connection(config: &Config) -> Result<Connection, String> {
     let connection = Connection::open_with_flags(
         &config.database,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .ok()?;
+    .map_err(|error| format!("cannot open database: {error}"))?;
     connection
-        .query_row(
-            "select directory from session_v2 where id = ?1 and time_archived is null",
-            [session_id],
-            |row| row.get(0),
-        )
-        .ok()
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|error| format!("cannot set busy timeout: {error}"))?;
+    Ok(connection)
 }
 
-fn backend_port(state: &Arc<State>, directory: &Path) -> Result<u16, String> {
-    if let Some(backend) = state.backends.lock().unwrap().get(directory) {
-        return Ok(backend.port);
+fn write_connection(config: &Config) -> Result<Connection, String> {
+    let connection = Connection::open_with_flags(
+        &config.database,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| format!("cannot open database: {error}"))?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|error| format!("cannot set busy timeout: {error}"))?;
+    Ok(connection)
+}
+
+fn session_directory(config: &Config, session_id: &str) -> Result<Option<String>, String> {
+    let connection = read_connection(config)?;
+    match connection.query_row(
+        "select directory from session_v2 where id = ?1 and time_archived is null",
+        [session_id],
+        |row| row.get(0),
+    ) {
+        Ok(directory) => Ok(Some(directory)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(format!("cannot read session directory: {error}")),
     }
+}
+
+fn allowed_session_directory(config: &Config, id: &str) -> Result<Option<PathBuf>, String> {
+    match session_directory(config, id)? {
+        Some(value) => allowed_directory(config, &value)
+            .map(Some)
+            .ok_or_else(|| format!("workspace is not allowed: {value}")),
+        None => Ok(None),
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn automation_directory(config: &Config, id: &str) -> Result<Option<String>, String> {
+    let connection = read_connection(config)?;
+    match connection.query_row(
+        "select directory from automation where id = ?1",
+        [id],
+        |row| row.get(0),
+    ) {
+        Ok(directory) => Ok(Some(directory)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(format!("cannot read automation directory: {error}")),
+    }
+}
+
+/// Path segments are percent-encoded by the API client, and the backend
+/// decodes them before matching. Decode here too or the DB lookup misses and
+/// the request silently falls through to the default backend.
+fn automation_id_from_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("/api/experimental/automation/")?;
+    let id = rest.split('/').next().unwrap_or("");
+    (!id.is_empty()).then(|| percent_decode(id))
+}
+
+/// Hold OpenCode's own leader lease so its servers stay followers. Without
+/// this, whichever server claims the lease would run every workspace's
+/// automations inside its own nono sandbox.
+fn claim_leadership(config: &Config, owner: &str, force: bool) -> Result<bool, String> {
+    let connection = write_connection(config)?;
+    let now = now_ms();
+    let value = json!({ "owner": owner, "until": now + 60_000 }).to_string();
+    let changed = if force {
+        connection.execute(
+            "insert into kv (key, value, time_created, time_updated)
+             values ('automation:leader', ?1, ?2, ?2)
+             on conflict(key) do update set value = excluded.value,
+             time_updated = excluded.time_updated",
+            params![value, now],
+        )
+    } else {
+        connection.execute(
+            "insert into kv (key, value, time_created, time_updated)
+             values ('automation:leader', ?1, ?2, ?2)
+             on conflict(key) do update set value = excluded.value,
+             time_updated = excluded.time_updated
+             where json_extract(kv.value, '$.owner') = ?3
+                or json_extract(kv.value, '$.until') <= ?2",
+            params![value, now, owner],
+        )
+    }
+    .map_err(|error| format!("cannot claim automation lease: {error}"))?;
+    Ok(changed > 0)
+}
+
+/// Event automations are excluded: OpenCode only watches them from its leader
+/// loop, which the proxy displaces. They have no `next_due_at`, so polling
+/// cannot fire them and pause/resume would only cancel their watch.
+fn due_automations(config: &Config) -> Result<Vec<(String, String, String)>, String> {
+    let connection = read_connection(config)?;
+    let mut statement = connection
+        .prepare(
+            "select id, directory, json_extract(trigger, '$.type') from automation
+             where status = 'active'
+               and json_extract(trigger, '$.type') != 'event'
+               and ((next_due_at is not null and next_due_at <= ?1)
+                    or (retry_at is not null and retry_at <= ?1))
+             order by next_due_at",
+        )
+        .map_err(|error| format!("cannot query automations: {error}"))?;
+    let rows = statement
+        .query_map([now_ms()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .map_err(|error| format!("cannot read automations: {error}"))?;
+    let mut due = Vec::new();
+    for row in rows {
+        match row {
+            Ok(row) => due.push(row),
+            Err(error) => eprintln!("opencode-proxy: automation row: {error}"),
+        }
+    }
+    Ok(due)
+}
+
+/// Mirror OpenCode's non-forced completion for `at`: the forced run leaves the
+/// row active with a past due time, so without this it would refire forever.
+fn complete_one_off(config: &Config, id: &str) -> Result<(), String> {
+    let connection = write_connection(config)?;
+    connection
+        .execute(
+            "update automation set status = 'done', next_due_at = NULL, time_updated = ?2
+             where id = ?1 and status = 'active' and json_extract(trigger, '$.type') = 'at'",
+            params![id, now_ms()],
+        )
+        .map_err(|error| format!("cannot complete automation {id}: {error}"))?;
+    Ok(())
+}
+
+/// OpenCode's own tick skips disabled projects, but the proxy is the leader,
+/// so it has to apply the same `automations: false` kill switch. Documents are
+/// ordered from built-in to project config, so the last explicit value wins.
+fn automations_enabled(config: &Config, port: u16) -> bool {
+    let url = format!("http://127.0.0.1:{port}/api/config");
+    let response = match request_agent()
+        .get(&url)
+        .set("Authorization", &basic(&config.password))
+        .call()
+    {
+        Ok(response) => response,
+        Err(error) => {
+            eprintln!("opencode-proxy: cannot read config for automation check: {error}");
+            return true;
+        }
+    };
+    let documents: Value = match serde_json::from_reader(response.into_reader()) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("opencode-proxy: cannot parse config for automation check: {error}");
+            return true;
+        }
+    };
+    config_automations_enabled(&documents)
+}
+
+fn config_automations_enabled(documents: &Value) -> bool {
+    let Some(documents) = documents.as_array() else {
+        return true;
+    };
+    let mut enabled = true;
+    for document in documents {
+        if let Some(value) = document["info"]["automations"].as_bool() {
+            enabled = value;
+        }
+    }
+    enabled
+}
+
+/// Mirror OpenCode's tick: a disabled row keeps its schedule but backs off for
+/// an hour instead of being reconsidered every polling cycle.
+fn mark_disabled(config: &Config, id: &str) -> Result<(), String> {
+    let connection = write_connection(config)?;
+    let now = now_ms();
+    connection
+        .execute(
+            "update automation set last_outcome = 'disabled', retry_at = ?2,
+             time_updated = ?3 where id = ?1 and status = 'active'",
+            params![id, now + 3_600_000, now],
+        )
+        .map_err(|error| format!("cannot disable automation {id}: {error}"))?;
+    Ok(())
+}
+
+/// `resume` advances the slot and clears `retry_at` before `run`, and `run`
+/// does not set it on failure. Restore a near-term retry so a failed daily
+/// cron is not lost until tomorrow.
+fn record_run_failure(config: &Config, id: &str) -> Result<(), String> {
+    let connection = write_connection(config)?;
+    connection
+        .execute(
+            "update automation set retry_at = ?2, time_updated = ?2
+             where id = ?1 and status = 'active' and json_extract(trigger, '$.type') != 'at'",
+            params![id, now_ms() + 300_000],
+        )
+        .map_err(|error| format!("cannot retry automation {id}: {error}"))?;
+    Ok(())
+}
+
+/// Shell and code actions block for the whole run; prompt actions return
+/// after admitting the prompt, while the model turn continues in the session.
+fn automation_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::builder()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout(Duration::from_secs(600))
+            .build()
+    })
+}
+
+/// Post one automation action and return its response body. ureq turns 4xx/5xx
+/// into `Err`, so a successful `Ok` already means the action was accepted.
+fn post_automation_action(
+    config: &Config,
+    port: u16,
+    id: &str,
+    action: &str,
+) -> Result<String, String> {
+    let url = format!("http://127.0.0.1:{port}/api/experimental/automation/{id}/{action}");
+    let response = automation_agent()
+        .post(&url)
+        .set("Authorization", &basic(&config.password))
+        .send(std::io::empty())
+        .map_err(|error| format!("HTTP {action}: {error}"))?;
+    let status = response.status();
+    let mut body = String::new();
+    let _ = response.into_reader().read_to_string(&mut body);
+    if status >= 300 {
+        return Err(format!("HTTP {action}: {status}"));
+    }
+    Ok(body)
+}
+
+/// `run` returns the updated automation row, wrapped in `data`.
+fn automation_info(body: &str) -> Option<Value> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    Some(value.get("data").cloned().unwrap_or(value))
+}
+
+fn drop_backend(state: &Arc<State>, directory: &Path) {
+    let mut backends = state.backends.lock().unwrap();
+    if let Some(mut backend) = backends.remove(directory) {
+        let _ = backend.child.kill();
+        let _ = backend.child.wait();
+    }
+}
+
+/// Fire one due automation in the backend whose sandbox covers its directory.
+/// `resume` recomputes the next slot with OpenCode's own cron/TZ logic, and
+/// `run` fires once without changing the schedule.
+fn fire_automation(state: Arc<State>, id: String, directory: String, trigger: String) {
+    let config = &state.config;
+    let Some(root) = allowed_directory(config, &directory) else {
+        eprintln!("opencode-proxy: automation {id}: workspace {directory} is not allowed");
+        return;
+    };
+    let port = match backend_port(&state, &root) {
+        Ok(port) => port,
+        Err(error) => {
+            eprintln!("opencode-proxy: automation {id}: {error}");
+            return;
+        }
+    };
+    if !automations_enabled(config, port) {
+        if let Err(error) = mark_disabled(config, &id) {
+            eprintln!("opencode-proxy: {error}");
+        }
+        return;
+    }
+    let mut paused = false;
+    let mut failed = false;
+    let mut run_body = String::new();
+    for action in ["pause", "resume", "run"] {
+        match post_automation_action(config, port, &id, action) {
+            Ok(body) => {
+                if action == "pause" {
+                    paused = true;
+                }
+                if action == "run" {
+                    run_body = body;
+                }
+            }
+            Err(error) => {
+                eprintln!("opencode-proxy: automation {id} {action}: {error}");
+                if action == "pause" {
+                    drop_backend(&state, &root);
+                }
+                failed = true;
+                break;
+            }
+        }
+    }
+    if failed {
+        if paused {
+            for attempt in 0..3 {
+                if post_automation_action(config, port, &id, "resume").is_ok() {
+                    paused = false;
+                    break;
+                }
+                if attempt < 2 {
+                    thread::sleep(Duration::from_millis(500));
+                }
+            }
+            if paused {
+                eprintln!("opencode-proxy: automation {id} left paused; resume it manually");
+            }
+        }
+        return;
+    }
+    let info = automation_info(&run_body);
+    let status = info.as_ref().and_then(|value| value["status"].as_str());
+    let outcome = info
+        .as_ref()
+        .and_then(|value| value["lastOutcome"].as_str());
+    if status == Some("paused") {
+        eprintln!("opencode-proxy: automation {id} was paused during its run; left as-is");
+    } else if outcome == Some("failed") {
+        if let Err(error) = record_run_failure(config, &id) {
+            eprintln!("opencode-proxy: {error}");
+        }
+    } else if trigger == "at" {
+        if let Err(error) = complete_one_off(config, &id) {
+            eprintln!("opencode-proxy: {error}");
+        }
+    }
+}
+
+/// Dispatch only while holding OpenCode's leader lease. Without the lease a
+/// backend ticks every workspace's automations inside its own sandbox.
+fn scheduler(state: Arc<State>, owner: String, mut leader: bool) {
+    // A failed startup claim must still be able to displace a live leader;
+    // once claimed, renewals are conditional so two proxies cannot both lead.
+    let mut claimed_once = leader;
+    let mut last_claim = Instant::now();
+    let mut last_success = if leader {
+        Instant::now()
+    } else {
+        Instant::now() - Duration::from_secs(60)
+    };
+    let mut attempts: HashMap<String, Instant> = HashMap::new();
+    let inflight = Arc::new(Mutex::new(HashSet::new()));
+    loop {
+        if last_claim.elapsed() >= Duration::from_secs(20) {
+            last_claim = Instant::now();
+            match claim_leadership(&state.config, &owner, !claimed_once) {
+                Ok(true) => {
+                    claimed_once = true;
+                    leader = true;
+                    last_success = Instant::now();
+                }
+                Ok(false) => leader = false,
+                Err(error) => eprintln!("opencode-proxy: {error}"),
+            }
+        }
+        if leader && last_success.elapsed() < Duration::from_secs(60) {
+            attempts.retain(|_, time| time.elapsed() < Duration::from_secs(60));
+            match due_automations(&state.config) {
+                Ok(due) => {
+                    for (id, directory, trigger) in due {
+                        let busy = inflight.lock().unwrap().contains(&id);
+                        if attempts.contains_key(&id) || busy {
+                            continue;
+                        }
+                        attempts.insert(id.clone(), Instant::now());
+                        inflight.lock().unwrap().insert(id.clone());
+                        let state = state.clone();
+                        let inflight = inflight.clone();
+                        thread::spawn(move || {
+                            fire_automation(state, id.clone(), directory, trigger);
+                            inflight.lock().unwrap().remove(&id);
+                        });
+                    }
+                }
+                Err(error) => eprintln!("opencode-proxy: {error}"),
+            }
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Return the backend for `directory`, spawning at most one per directory.
+/// The scheduler fires several automations in parallel, so check-then-spawn
+/// must be atomic to avoid leaking a second server process.
+fn backend_port(state: &Arc<State>, directory: &Path) -> Result<u16, String> {
+    loop {
+        if let Some(port) = state
+            .backends
+            .lock()
+            .unwrap()
+            .get(directory)
+            .map(|b| b.port)
+        {
+            return Ok(port);
+        }
+        {
+            let mut spawning = state.spawning.lock().unwrap();
+            if spawning.contains(directory) {
+                drop(spawning);
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            spawning.insert(directory.to_path_buf());
+        }
+        break;
+    }
+    let result = spawn_backend(state, directory);
+    state.spawning.lock().unwrap().remove(directory);
+    result
+}
+
+fn spawn_backend(state: &Arc<State>, directory: &Path) -> Result<u16, String> {
     let config = state.config.clone();
     ensure_nono_profile(&config)?;
     let port = state.next_port.fetch_add(1, Ordering::SeqCst);
@@ -847,11 +1260,74 @@ fn handle(mut request: Request, state: Arc<State>) {
                         .ok_or_else(|| format!("workspace is not allowed: {value}"))?;
                 }
             }
+        } else if clean_path == "/api/experimental/automation" && method == "POST" {
+            if let Ok(value) = serde_json::from_slice::<Value>(&body) {
+                // OpenCode resolves `session.location.directory` before the
+                // body's `directory`; reject conflicts instead of routing to
+                // a sandbox that cannot read the session's project.
+                let session_dir = match value["sessionID"].as_str() {
+                    Some(id) => allowed_session_directory(config, id)?,
+                    None => None,
+                };
+                let body_dir = value["directory"]
+                    .as_str()
+                    .map(|value| {
+                        allowed_directory(config, value)
+                            .ok_or_else(|| format!("workspace is not allowed: {value}"))
+                    })
+                    .transpose()?;
+                directory = match (session_dir, body_dir) {
+                    (Some(session), Some(body)) if session != body => {
+                        return Err(format!(
+                            "session directory {} conflicts with body directory {}",
+                            session.display(),
+                            body.display()
+                        ));
+                    }
+                    (Some(session), _) => session,
+                    (None, Some(body)) => body,
+                    (None, None) => config.default_dir.clone(),
+                };
+                // The runner's sandbox is chosen from `automation.directory`,
+                // so a prompt targeting a session elsewhere would execute
+                // outside that sandbox.
+                if let Some(target) = value["action"]["to"]["session"].as_str() {
+                    let target_dir = allowed_session_directory(config, target)?
+                        .ok_or_else(|| format!("unknown target session: {target}"))?;
+                    if target_dir != directory {
+                        return Err(format!(
+                            "target session directory {} differs from automation directory {}",
+                            target_dir.display(),
+                            directory.display()
+                        ));
+                    }
+                }
+            }
+        } else if clean_path == "/api/experimental/automation" && method == "GET" {
+            if let Some(query) = path.split_once('?').map(|(_, query)| query) {
+                for pair in query.split('&') {
+                    if let Some(value) = pair.strip_prefix("directory=") {
+                        let decoded = percent_decode(value);
+                        directory = allowed_directory(config, &decoded)
+                            .ok_or_else(|| format!("workspace is not allowed: {decoded}"))?;
+                    } else if let Some(value) = pair.strip_prefix("sessionID=") {
+                        if let Some(value) =
+                            allowed_session_directory(config, &percent_decode(value))?
+                        {
+                            directory = value;
+                        }
+                    }
+                }
+            }
+        } else if let Some(id) = automation_id_from_path(clean_path) {
+            let value = automation_directory(config, &id)?
+                .ok_or_else(|| format!("__404__no such automation: {id}"))?;
+            directory = allowed_directory(config, &value)
+                .ok_or_else(|| format!("workspace is not allowed: {value}"))?;
         } else if let Some(rest) = clean_path.strip_prefix("/api/session/") {
-            let session_id = rest.split('/').next().unwrap_or("");
-            if let Some(value) = session_directory(config, session_id) {
-                directory = allowed_directory(config, &value)
-                    .ok_or_else(|| format!("workspace is not allowed: {value}"))?;
+            let session_id = percent_decode(rest.split('/').next().unwrap_or(""));
+            if let Some(value) = allowed_session_directory(config, &session_id)? {
+                directory = value;
             } else {
                 directory = allowed_directory(config, &config.default_dir.to_string_lossy())
                     .unwrap_or_else(|| config.default_dir.clone());
@@ -888,7 +1364,10 @@ fn handle(mut request: Request, state: Arc<State>) {
 
     match result {
         Ok(response) => respond_stream(request, response, &method),
-        Err(error) => respond_json(request, 400, json!({ "error": error })),
+        Err(error) => match error.strip_prefix("__404__") {
+            Some(message) => respond_json(request, 404, json!({ "error": message })),
+            None => respond_json(request, 400, json!({ "error": error })),
+        },
     }
 }
 
@@ -951,6 +1430,51 @@ mod tests {
     }
 
     #[test]
+    fn automation_paths_are_routed_by_id() {
+        assert_eq!(
+            automation_id_from_path("/api/experimental/automation/aut_123/run").as_deref(),
+            Some("aut_123")
+        );
+        assert_eq!(
+            automation_id_from_path("/api/experimental/automation/aut_123").as_deref(),
+            Some("aut_123")
+        );
+        assert_eq!(
+            automation_id_from_path("/api/experimental/automation/%61ut_123").as_deref(),
+            Some("aut_123")
+        );
+        assert_eq!(
+            automation_id_from_path("/api/experimental/automation"),
+            None
+        );
+    }
+
+    #[test]
+    fn config_automations_honors_last_explicit_value() {
+        assert!(config_automations_enabled(&json!([])));
+        assert!(config_automations_enabled(
+            &json!([{"info":{"automations":false}},{"info":{"automations":true}}])
+        ));
+        assert!(!config_automations_enabled(
+            &json!([{"info":{"automations":true}},{"info":{"automations":false}}])
+        ));
+        assert!(config_automations_enabled(
+            &json!({"info":{"automations":false}})
+        ));
+    }
+
+    #[test]
+    fn automation_info_reads_wrapped_and_plain_responses() {
+        let info =
+            automation_info(r#"{"data":{"status":"active","lastOutcome":"failed"}}"#).unwrap();
+        assert_eq!(info["status"].as_str(), Some("active"));
+        assert_eq!(info["lastOutcome"].as_str(), Some("failed"));
+        let info = automation_info(r#"{"status":"paused"}"#).unwrap();
+        assert_eq!(info["status"].as_str(), Some("paused"));
+        assert!(automation_info("not json").is_none());
+    }
+
+    #[test]
     fn seen_is_bounded_and_deduplicates() {
         let mut seen = Seen::new();
         assert!(seen.insert("a".into()));
@@ -1003,14 +1527,27 @@ fn main() {
         registration: state_home.join("opencode/service.json"),
     });
     register(&config);
+    // Claim before any backend starts, otherwise the first one can tick other
+    // workspaces' automations inside the default sandbox during boot.
+    let owner = random_id();
+    let leader = match claim_leadership(&config, &owner, true) {
+        Ok(claimed) => claimed,
+        Err(error) => {
+            eprintln!("opencode-proxy: cannot claim automation lease: {error}");
+            false
+        }
+    };
     let state = Arc::new(State {
         config: config.clone(),
         backends: Mutex::new(HashMap::new()),
+        spawning: Mutex::new(HashSet::new()),
         next_port: AtomicU16::new(49400),
     });
     if let Err(error) = backend_port(&state, &config.default_dir) {
         panic!("default backend did not start: {error}");
     }
+    let scheduler_state = state.clone();
+    thread::spawn(move || scheduler(scheduler_state, owner, leader));
     let address: SocketAddr = format!("{}:{}", config.host, config.port)
         .parse()
         .expect("bad listen address");
