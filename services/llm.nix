@@ -6,13 +6,17 @@
   ...
 }:
 let
-  llamaModel = pkgs.fetchurl {
-    url = "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf";
-    hash = "sha256-y98/qdxQpBJJd5gPN9pPH6dksM/oANJ1zUPSbOKoGvQ=";
+  gemma4E2BQ8Model = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q8_0.gguf";
+    hash = "sha256-w21ea+DZESTYuZX1rU4asNMH9tlc3QgwiCA1Db2WrRU=";
   };
-  gemmaModel = pkgs.fetchurl {
+  gemma4E4BQ8Model = pkgs.fetchurl {
     url = "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q8_0.gguf";
     hash = "sha256-SQCOfMftrfFUyHSJBKie6G62kF0iCqxWj2t7kspqoMY=";
+  };
+  inklingMiniIQ4Model = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf";
+    hash = "sha256-y98/qdxQpBJJd5gPN9pPH6dksM/oANJ1zUPSbOKoGvQ=";
   };
 in
 {
@@ -45,12 +49,16 @@ in
       "models-preset" = pkgs.writeText "llama-cpp-models.ini" ''
         version = 1
 
+        [ggml-org/gemma-4-E2B-it-GGUF:Q8_0]
+        model = ${gemma4E2BQ8Model}
+        load-on-startup = false
+
         [ggml-org/gemma-4-E4B-it-GGUF:Q8_0]
-        model = ${gemmaModel}
+        model = ${gemma4E4BQ8Model}
         load-on-startup = false
 
         [Inkling-2-Mini-IQ4_NL]
-        model = ${llamaModel}
+        model = ${inklingMiniIQ4Model}
         load-on-startup = false
       '';
     };

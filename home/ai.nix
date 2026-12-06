@@ -426,14 +426,14 @@ in
       name = "Local";
       package = "@opencode/ai/providers/openai-compatible";
       settings.baseURL = "http://127.0.0.1:8080/v1";
-      models."Inkling-2-Mini-IQ4_NL" = {
-        name = "Inkling 2 Mini (IQ4_NL)";
+      models."ggml-org/gemma-4-E2B-it-GGUF:Q8_0" = {
+        name = "Run Gemma 4 E2B";
         capabilities = {
           tools = true;
           input = [ "text" ];
           output = [ "text" ];
         };
-        limit.context = 1048576;
+        limit.context = 131072;
       };
       models."ggml-org/gemma-4-E4B-it-GGUF:Q8_0" = {
         name = "Run Gemma 4 E4B";
@@ -443,6 +443,15 @@ in
           output = [ "text" ];
         };
         limit.context = 131072;
+      };
+      models."Inkling-2-Mini-IQ4_NL" = {
+        name = "Inkling 2 Mini (IQ4_NL)";
+        capabilities = {
+          tools = true;
+          input = [ "text" ];
+          output = [ "text" ];
+        };
+        limit.context = 1048576;
       };
     };
     # primary agents rest on the Auto entry, so jev routes each turn
