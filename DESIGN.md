@@ -53,32 +53,55 @@ Things that took a long time to diagnose; don't rediscover them.
   - **External inbound IPv6 to home-server remains blocked by reply-path routing, not by rpfilter**: with the Mullvad exit node active, table 52 has `default dev tailscale0`, and unmarked reply traffic (rule priority 5270) routes into the tunnel before main is consulted. Fixes would be a connmark-based rule (mark connections arriving on the LAN iface, route their replies back via the router) or disabling the exit node. The server also has no IPv6 default route in main beyond the RA-derived `/56` route, so hairpin replies to the router's WAN address fail.
 - **External reachability test matrix** (use this instead of single curls): per domain, test IPv4+IPv6 from inside the LAN, via tailscale (`.ts.net` name), and from outside (e.g. `check-host.net/check-http` API, note it is IPv4-only). DNS A/AAAA records are kept current via dyndns; don't assume staleness without checking the host's actual address.
 
-## OpenCode service (nono sandbox)
+## OpenCode service proxy
 
-The mobile app pairs against a shared `opencode-service`, not a TUI's private
-server. `opencode` is a wrapper around the pinned CLI: normal commands get
-`--standalone`, while `pair`, `service` and `machine` talk to the shared unit.
-Adding `--standalone` unconditionally would conflict with a user-supplied
-`--no-standalone`.
+A single `opencode-proxy` unit is the service endpoint the app pairs with. It exposes the OpenCode service API but owns no sessions: it starts one
+nono-sandboxed `opencode serve` backend per workspace directory and forwards
+each request to the right one. The cwd of a backend is fixed when nono starts,
+so separate processes are required even though OpenCode itself can host
+several directories in one server.
 
-Client commands check `systemctl --user is-active opencode-service` before
-entering nono. The sandbox cannot reach the user bus, and without the check
-`opencode pair` could start a service with the caller's cwd, outside the pinned
-grant.
+`opencode` is a wrapper around the pinned CLI. Every command attaches to the
+proxy, and the wrapper refuses to run when the proxy unit is inactive. That
+keeps a single server process owning each session, and prevents `Service.ensure`
+from spawning a bare `serve --service` that would overwrite the registration.
+The check happens before entering nono, which cannot reach the user bus.
 
-The service binds the Tailscale IPv4 from `tailscale ip -4` and exits non-zero
-until one exists, so systemd's `Restart=on-failure` covers the boot race. It
-never widens the bind. `WorkingDirectory = /etc/nixos` pins the nono cwd grant;
-systemd's default `$HOME` widens it and makes the profile's deny rules
-unenforceable.
+Routing facts the design depends on:
 
-Pair from a terminal with `opencode pair`. `/pair` inside a TUI session pairs
-that session's private localhost server, not this one. Plain `opencode pair`
-advertises the bound IP from `/api/info`; to use the MagicDNS name, pass
-`--url http://cmdframe.tail05275.ts.net:49374`. The Android app allows cleartext
-HTTP to `*.ts.net` and CGNAT addresses.
+- `POST /api/session` carries the workspace in the body as `location.directory`.
+  Other location-scoped calls use the `location[directory]` query parameter or
+  the `x-opencode-directory` header, with the server cwd as fallback. Android
+  sends the query form; web, TUI and CLI send the header.
+- After creation, session routes carry only the session ID. The proxy resolves
+  the directory from the shared OpenCode database (`session_v2`) on every
+  request, so sessions created before the proxy started or by another client
+  are picked up, and a session archived or deleted outside the app stops being
+  routed. There is no separate session map to persist.
+- There is no built-in multi-server router. `opencode machine` pairs remote
+  workers to one server, and Android can hold several independent servers, but
+  neither routes within one endpoint.
 
-Phone-driven sessions use the same nono profile as local ones and have `r+w` on
-`/etc/nixos`, so they can edit the flake, though `nixos-rebuild` stays an ask
-permission. The service password lives in `~/.config/opencode/service.json`,
-which sandboxed agents can read; restricting access is a Tailscale ACL matter.
+New sessions may use `/etc/nixos` or `/home/felschr/dev`, including their
+subdirectories. Anything else is rejected, including a TUI launched in a
+directory outside that list. Backends are started on demand on
+loopback ports and live until the proxy stops; `OPENCODE_PASSWORD` supplies a
+password shared with the proxy, and session tokens are signed with that
+password, so a token issued by one backend is accepted by all of them.
+
+The proxy writes the local service registration (`id`, `url`, `pid`, `version`,
+`password`) and answers `GET /api/info` with its own pid and version, so
+`opencode pair` discovers it like any OpenCode service. Pairing and code
+redemption are forwarded to the default backend. The proxy binds the Tailscale
+IPv4 from `tailscale ip -4` and exits non-zero until one exists, so systemd's
+`Restart=on-failure` covers the boot race; it never widens the bind.
+
+Pair from a terminal with `opencode-proxy pair`, which delegates to
+`opencode pair`. Since every command attaches to the proxy, `/pair` inside a
+TUI pairs the proxy as well. The pairing link advertises the bound IP from
+`/api/info`; pass `--url http://cmdframe.tail05275.ts.net:49374` to use the
+MagicDNS name instead. The Android app allows cleartext HTTP to `*.ts.net` and
+CGNAT addresses.
+
+The service password lives in `~/.config/opencode/service.json`, which
+sandboxed agents can read; restricting access is a Tailscale ACL matter.

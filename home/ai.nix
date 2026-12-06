@@ -205,9 +205,16 @@ let
       } "$@"
     '';
 
-  # TUI commands keep --standalone; client commands reach the shared service.
-  # systemctl is checked before nono because the sandbox cannot reach the user bus.
+  # Every command attaches to the proxy instead of spawning a private server:
+  # one server process per workspace avoids a session being owned by two
+  # processes at once. systemctl is checked before nono because the sandbox
+  # cannot reach the user bus, and without the check a missing service would
+  # make the CLI spawn its own serve process and overwrite the registration.
   opencode = pkgs.writeShellScriptBin "opencode" ''
+    if ! systemctl --user is-active --quiet opencode-proxy; then
+      echo "opencode: opencode-proxy is not running; start it with: systemctl --user start opencode-proxy" >&2
+      exit 1
+    fi
     nono_flags="--allow-cwd --allow-file /dev/ptmx"
     while [ "$#" -gt 0 ]; do
       case "$1" in
@@ -219,48 +226,40 @@ let
     export GIT_CONFIG_COUNT=2
     export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
     export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
-
-    subcommand=""
-    skip_value=""
-    for arg in "$@"; do
-      if [ -n "$skip_value" ]; then
-        skip_value=""
-        continue
-      fi
-      case "$arg" in
-        --server|--session|-s|--prompt|--url) skip_value="$arg" ;;
-        --server=*|--session=*|--prompt=*|--url=*) ;;
-        -*) ;;
-        *) subcommand="$arg"; break ;;
-      esac
-    done
-    case "$subcommand" in
-      pair|service|machine)
-        if ! systemctl --user is-active --quiet opencode-service; then
-          echo "opencode: opencode-service is not running; start it with: systemctl --user start opencode-service" >&2
-          exit 1
-        fi
-        set -- ${opencodeBin}/bin/opencode "$@"
-        ;;
-      *)
-        set -- ${opencodeBin}/bin/opencode --standalone "$@"
-        ;;
-    esac
-    exec ${nono}/bin/nono run $nono_flags --profile nolabs-ai/opencode -- "$@"
+    exec ${nono}/bin/nono run $nono_flags --profile nolabs-ai/opencode -- ${opencodeBin}/bin/opencode "$@"
   '';
 
+  # Only these directories may host a mobile session. Each gets its own nono
+  # sandbox, so widening this list widens the reachable filesystem.
+  proxyWorkspaces = [
+    "/etc/nixos"
+    "/home/felschr/dev"
+  ];
+
+  opencodeProxyBin = pkgs.rustPlatform.buildRustPackage {
+    pname = "opencode-proxy";
+    version = "0.1.0";
+    src = ./ai/opencode-proxy;
+    cargoLock.lockFile = ./ai/opencode-proxy/Cargo.lock;
+  };
+
   # Fails until tailscaled has an IP so systemd retries; never widens the bind.
-  opencodeService = pkgs.writeShellScriptBin "opencode-service" ''
-    # Same signing defaults as mkNono.
-    export GIT_CONFIG_COUNT=2
-    export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
-    export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
+  opencodeProxy = pkgs.writeShellScriptBin "opencode-proxy" ''
+    if [ "''${1-}" = pair ]; then
+      shift
+      exec ${opencode}/bin/opencode pair "$@"
+    fi
     ip="$(/run/current-system/sw/bin/tailscale ip -4 2>/dev/null || true)"
     if [ -z "$ip" ]; then
-      echo "opencode-service: no tailnet IPv4 address yet, retrying" >&2
+      echo "opencode-proxy: no tailnet IPv4 address yet, retrying" >&2
       exit 1
     fi
-    exec ${nono}/bin/nono run --allow-cwd --allow-file /dev/ptmx --profile nolabs-ai/opencode -- ${opencodeBin}/bin/opencode serve --service --hostname "$ip"
+    export OPENCODE_PROXY_HOST="$ip"
+    export OPENCODE_PROXY_OPENCODE="${opencodeBin}/bin/opencode"
+    export OPENCODE_PROXY_NONO="${nono}/bin/nono"
+    export OPENCODE_PROXY_DEFAULT_DIR="/etc/nixos"
+    export OPENCODE_PROXY_ALLOW="${lib.concatStringsSep "\n" proxyWorkspaces}"
+    exec ${opencodeProxyBin}/bin/opencode-proxy
   '';
   claude = mkNono "claude" "nolabs-ai/claude" "${llmAgents.claude-code}/bin/claude" [ ];
   goose = mkNono "goose" "nolabs-ai/goose" "${llmAgents.goose-cli}/bin/goose" [ ];
@@ -538,12 +537,10 @@ in
     skills.ignoredSkills = jevSkills;
   };
 
-  # WorkingDirectory pins the nono cwd grant; $HOME would widen it and break deny rules.
-  systemd.user.services.opencode-service = {
-    Unit.Description = "OpenCode shared service (nono sandbox)";
+  systemd.user.services.opencode-proxy = {
+    Unit.Description = "OpenCode proxy (workspace sandboxes)";
     Service = {
-      ExecStart = "${opencodeService}/bin/opencode-service";
-      WorkingDirectory = "/etc/nixos";
+      ExecStart = "${opencodeProxy}/bin/opencode-proxy";
       Restart = "on-failure";
       RestartSec = 5;
     };
