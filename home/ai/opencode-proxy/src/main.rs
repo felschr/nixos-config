@@ -1,6 +1,7 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use hmac::{Hmac, Mac};
+use notify::{recommended_watcher, RecursiveMode, Watcher};
 use rusqlite::{params, Connection, OpenFlags};
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -33,6 +34,7 @@ struct Config {
     url: String,
     database: PathBuf,
     registration: PathBuf,
+    service_id: String,
 }
 
 struct Backend {
@@ -184,25 +186,124 @@ fn ensure_nono_profile(config: &Config) -> Result<(), String> {
     Ok(())
 }
 
-fn register(config: &Config) {
-    let info = json!({
-        "id": random_id(),
-        "version": config.version,
-        "url": config.url,
-        "pid": std::process::id(),
-        "password": config.password,
-    });
-    if let Some(parent) = config.registration.parent() {
+/// A registered `opencode serve --service` from an earlier session would keep
+/// capturing clients after this proxy restarts. Stop it before taking over the
+/// registration, but only while its command line still identifies it.
+fn is_stray_service(pid: i32) -> bool {
+    let path = format!("/proc/{pid}/cmdline");
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let command = String::from_utf8_lossy(&bytes).replace('\0', " ");
+    command.contains("opencode") && command.contains("serve") && command.contains("--service")
+}
+
+fn evict_stray(config: &Config) {
+    let Ok(text) = fs::read_to_string(&config.registration) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    let Some(pid) = value["pid"].as_i64() else {
+        return;
+    };
+    let pid = pid as i32;
+    if pid <= 0 || pid == std::process::id() as i32 || !is_stray_service(pid) {
+        return;
+    }
+    eprintln!("opencode-proxy: stopping stray service {pid}");
+    unsafe {
+        libc::kill(pid, libc::SIGTERM);
+    }
+    for _ in 0..20 {
+        if !is_stray_service(pid) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    if is_stray_service(pid) {
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+    }
+}
+
+fn write_registration(path: &Path, info: &Value) {
+    if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = path.with_file_name(format!("{name}.tmp-{}", std::process::id()));
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .open(&config.registration)
+        .open(&temporary)
         .expect("cannot write service registration");
     let _ = file.write_all(info.to_string().as_bytes());
+    let _ = file.sync_all();
+    drop(file);
+    fs::rename(temporary, path).expect("cannot install service registration");
+}
+
+fn registration_info(config: &Config) -> Value {
+    json!({
+        "id": config.service_id,
+        "version": config.version,
+        "url": config.url,
+        "pid": std::process::id(),
+        "password": config.password,
+    })
+}
+
+/// Keep the CLI registration pointing at this proxy. A stray `serve --service`
+/// can otherwise overwrite it and capture subsequent launches.
+fn register(config: &Config) {
+    write_registration(&config.registration, &registration_info(config));
+}
+
+fn registration_current(config: &Config) -> bool {
+    let expected = registration_info(config);
+    fs::read_to_string(&config.registration)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .as_ref()
+        == Some(&expected)
+}
+
+/// Watch the registration's directory, not the file: registration writes use
+/// rename, which replaces the inode a file watch would be bound to.
+fn watch_registration(config: Arc<Config>) {
+    let Some(directory) = config.registration.parent() else {
+        return;
+    };
+    let watcher_config = config.clone();
+    let mut watcher = match recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if event.is_ok() && !registration_current(&watcher_config) {
+            register(&watcher_config);
+        }
+    }) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            eprintln!("opencode-proxy: cannot watch service registration: {error}");
+            return;
+        }
+    };
+    if let Err(error) = watcher.watch(directory, RecursiveMode::NonRecursive) {
+        eprintln!("opencode-proxy: cannot watch {}: {error}", directory.display());
+        return;
+    }
+    if !registration_current(&config) {
+        register(&config);
+    }
+    thread::spawn(move || {
+        let _watcher = watcher;
+        loop {
+            thread::park();
+        }
+    });
 }
 
 fn allowed_directory(config: &Config, value: &str) -> Option<PathBuf> {
@@ -1525,8 +1626,11 @@ fn main() {
         version,
         database: data_home.join("opencode/opencode.db"),
         registration: state_home.join("opencode/service.json"),
+        service_id: random_id(),
     });
+    evict_stray(&config);
     register(&config);
+    watch_registration(config.clone());
     // Claim before any backend starts, otherwise the first one can tick other
     // workspaces' automations inside the default sandbox during boot.
     let owner = random_id();
@@ -1551,14 +1655,32 @@ fn main() {
     let address: SocketAddr = format!("{}:{}", config.host, config.port)
         .parse()
         .expect("bad listen address");
-    let server = Arc::new(Server::http(address).expect("cannot bind proxy"));
-    loop {
-        match server.recv() {
-            Ok(request) => {
-                let state = state.clone();
-                thread::spawn(move || handle(request, state));
-            }
-            Err(error) => eprintln!("opencode-proxy: {error}"),
-        }
+    let mut servers = vec![Server::http(address).expect("cannot bind proxy")];
+    // Claim the default loopback port too, so a stray `serve --service` cannot
+    // advertise a competing registration on it. Local clients use this socket.
+    let loopback: SocketAddr = format!("127.0.0.1:{}", config.port)
+        .parse()
+        .expect("bad loopback address");
+    match Server::http(loopback) {
+        Ok(server) => servers.push(server),
+        Err(error) => eprintln!("opencode-proxy: cannot bind loopback: {error}"),
+    }
+    let workers: Vec<_> = servers
+        .into_iter()
+        .map(|server| {
+            let state = state.clone();
+            thread::spawn(move || loop {
+                match server.recv() {
+                    Ok(request) => {
+                        let state = state.clone();
+                        thread::spawn(move || handle(request, state));
+                    }
+                    Err(error) => eprintln!("opencode-proxy: {error}"),
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        let _ = worker.join();
     }
 }

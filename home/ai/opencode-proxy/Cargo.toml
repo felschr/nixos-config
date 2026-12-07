@@ -6,6 +6,8 @@ edition = "2021"
 [dependencies]
 base64 = "0.22"
 hmac = "0.12"
+libc = "0.2"
+notify = "8.2.0"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1"
 sha2 = "0.10"
