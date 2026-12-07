@@ -11,14 +11,14 @@ let
     agent-browser = pkgs.fetchFromGitHub {
       owner = "vercel-labs";
       repo = "agent-browser";
-      rev = "5868f7c05020e047c00e68e4abf9253cce864f41";
-      hash = "sha256-/YPVYdRNhOkW09WF63xhSwELNzv/D1cOvQep5taIlVQ=";
+      rev = "f5457eab66a1f086deb6a0052bad0df7003a9b96";
+      hash = "sha256-S/GW3l08GiQftwWmQGUVG5C1mLmGs/nW9Lz7sB4D82E=";
     };
     anthropic-skills = pkgs.fetchFromGitHub {
       owner = "anthropics";
       repo = "skills";
-      rev = "ca45fc496a3436251f191354091d557da31c15b5";
-      hash = "sha256-MkCOANBAqCc1WmNf7S8PsyAphGJAIzEXGyCm8RrCR9M=";
+      rev = "c82f95bc9d46711013adb11f692bcd915f559ce0";
+      hash = "sha256-nRGOpLtU+chTbXIm5j9nKTLWFhGz4I16NF3f0GAZibU=";
     };
     atvari-skills = pkgs.fetchFromGitHub {
       owner = "atvari-eu";
@@ -35,8 +35,8 @@ let
     ponytail = pkgs.fetchFromGitHub {
       owner = "dietrichgebert";
       repo = "ponytail";
-      rev = "96608e078b2d5ea607c5c3b8b5a54d1c1fba6846";
-      hash = "sha256-PhPtZbeX2wBp19GtWRy+fV93+fFYZe5S487eXPDl/us=";
+      rev = "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10";
+      hash = "sha256-5m6JW3U6EMYUg4YVLh7nRRTWGY3shrFQ0wK0bediVFc=";
     };
     web-quality-skills = pkgs.fetchFromGitHub {
       owner = "addyosmani";
@@ -293,8 +293,8 @@ let
   nonoPacks = pkgs.fetchFromGitHub {
     owner = "nolabs-ai";
     repo = "nono-packs";
-    rev = "a4432e55c02cfdea56ada32ddc7a5adf23e7e0d2";
-    hash = "sha256-kS2701quGR4KmUJh4VUTThjo0A7MWx5zxyv7YRPE0WI=";
+    rev = "a5a61c715a4d4f59062432f181de68a734141721";
+    hash = "sha256-skc48Y6jDMKiIUofRqrw/NFHl+RepGhdH6/x2xMWH6Y=";
   };
 
   # eval-time guard against pack layout drift: every linked pack asset must exist
