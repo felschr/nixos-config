@@ -49,13 +49,16 @@ in
       "models-preset" = pkgs.writeText "llama-cpp-models.ini" ''
         version = 1
 
+        ; llama.cpp's auto-fit otherwise shrank E2B to 4096 at load time
         [ggml-org/gemma-4-E2B-it-GGUF:Q8_0]
         model = ${gemma4E2BQ8Model}
         load-on-startup = false
+        ctx-size = 131072
 
         [ggml-org/gemma-4-E4B-it-GGUF:Q8_0]
         model = ${gemma4E4BQ8Model}
         load-on-startup = false
+        ctx-size = 131072
 
         [Inkling-2-Mini-IQ4_NL]
         model = ${inklingMiniIQ4Model}
