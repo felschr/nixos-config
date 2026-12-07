@@ -705,6 +705,7 @@ in
     inputs.llm-agents.packages.${system}.ck
     nono
     jevCli
+    pkgs.unstable.llama-cpp-rocm
   ];
 
   # goose/omp discover ~/.agents/skills; omp also scans its .omp/agent roots (linked below)
