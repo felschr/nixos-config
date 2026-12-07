@@ -22,7 +22,10 @@
       };
     };
 
-    ignores = [ ".direnv" ];
+    ignores = [
+      ".direnv"
+      ".worktrees/"
+    ];
     signing = {
       format = "ssh";
       signByDefault = true;

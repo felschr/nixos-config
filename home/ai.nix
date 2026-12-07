@@ -416,6 +416,7 @@ in
     # the binary is Nix-managed; a self-updater would fight the store path
     update = "disable";
     lsp = true;
+    worktree.directory = ".worktrees";
     # Nix-linked skills never change, and watching them fails with
     # "watcher backend not supported"
     watcher.ignore = [ "**/.config/opencode/skills/**" ];
