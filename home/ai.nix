@@ -210,24 +210,29 @@ let
   # processes at once. systemctl is checked before nono because the sandbox
   # cannot reach the user bus, and without the check a missing service would
   # make the CLI spawn its own serve process and overwrite the registration.
-  opencode = pkgs.writeShellScriptBin "opencode" ''
-    if ! systemctl --user is-active --quiet opencode-proxy; then
-      echo "opencode: opencode-proxy is not running; start it with: systemctl --user start opencode-proxy" >&2
-      exit 1
-    fi
-    nono_flags="--allow-cwd --allow-file /dev/ptmx"
-    while [ "$#" -gt 0 ]; do
-      case "$1" in
-        --nono-*) nono_flags="''${nono_flags} --''${1#--nono-}"; shift ;;
-        *) break ;;
-      esac
-    done
-    # ~/.ssh is hidden in the sandbox; these act like git -c, so -S still signs.
-    export GIT_CONFIG_COUNT=2
-    export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
-    export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
-    exec ${nono}/bin/nono run $nono_flags --profile nolabs-ai/opencode -- ${opencodeBin}/bin/opencode "$@"
-  '';
+  opencode =
+    pkgs.writeShellScriptBin "opencode" ''
+      if ! systemctl --user is-active --quiet opencode-proxy; then
+        echo "opencode: opencode-proxy is not running; start it with: systemctl --user start opencode-proxy" >&2
+        exit 1
+      fi
+      nono_flags="--allow-cwd --allow-file /dev/ptmx"
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --nono-*) nono_flags="''${nono_flags} --''${1#--nono-}"; shift ;;
+          *) break ;;
+        esac
+      done
+      # ~/.ssh is hidden in the sandbox; these act like git -c, so -S still signs.
+      export GIT_CONFIG_COUNT=2
+      export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
+      export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
+      exec ${nono}/bin/nono run $nono_flags --profile nolabs-ai/opencode -- ${opencodeBin}/bin/opencode "$@"
+    ''
+    // {
+      # home-manager uses this to pick the OpenCode 2 CLI config format
+      version = llmAgents.opencode2.version;
+    };
 
   # Only these directories may host a mobile session. Each gets its own nono
   # sandbox, so widening this list widens the reachable filesystem.
@@ -241,6 +246,7 @@ let
     version = "0.1.0";
     src = ./ai/opencode-proxy;
     cargoLock.lockFile = ./ai/opencode-proxy/Cargo.lock;
+    buildInputs = [ pkgs.sqlite ];
   };
 
   # Fails until tailscaled has an IP so systemd retries; never widens the bind.
@@ -411,6 +417,9 @@ in
 
   programs.opencode.enable = true;
   programs.opencode.package = opencode;
+  programs.opencode.cli = {
+    tabs.mode = "off";
+  };
   # settings replaces ~/.config/opencode/opencode.json wholesale; update the plugin by bumping its pin
   programs.opencode.settings = {
     # the binary is Nix-managed; a self-updater would fight the store path
@@ -739,17 +748,6 @@ in
       (packLinkForce ".omp/agent/extensions/nono-sandbox" "omp/extensions/nono-sandbox")
       (packLinkForce ".omp/agent/skills/nono-sandbox" "omp/skills/nono-sandbox")
     ]
-    # programs.opencode.cli is not in home-manager release-26.05 (this flake's pin).
-    # Remove this entry once home-manager 26.11 is pinned and use the option instead.
-    // {
-      ".config/opencode/cli.json" = {
-        text = builtins.toJSON {
-          "$schema" = "https://opencode.ai/v2/cli.json";
-          tabs.mode = "off";
-        };
-        force = true;
-      };
-    }
     // lib.genAttrs globalInstructionPaths (_: {
       source = globalInstructions;
     });

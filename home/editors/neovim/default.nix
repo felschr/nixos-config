@@ -59,7 +59,7 @@ in
 
       # lsp
       nvim-lspconfig
-      null-ls-nvim
+      none-ls-nvim
       nvim-lightbulb
 
       # dap

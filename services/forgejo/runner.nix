@@ -8,53 +8,70 @@
 let
   forgejoCfg = config.services.forgejo;
   domain = forgejoCfg.settings.server.DOMAIN;
+  forgejo = lib.getExe forgejoCfg.package;
+  registrationDir = "/var/lib/forgejo-runner-registration";
 in
 {
-  services.gitea-actions-runner = {
-    package = pkgs.forgejo-runner;
-    instances.local = {
-      enable = true;
-      url = "https://${domain}";
-      tokenFile = ""; # dynamically retrieved from Forgejo (see further below)
-      name = config.networking.hostName;
-      labels = [ "native:host" ];
-      hostPackages = with pkgs; [
-        # default
-        bash
-        coreutils
-        curl
-        gawk
-        gitMinimal
-        gnused
-        nodejs
-        wget
-
-        nix
-      ];
-      settings = {
-        container.network = "host";
-      };
+  services.forgejo-runner.instances.local = {
+    enable = true;
+    settings = {
+      server.connections.default.url = "https://${domain}";
+      runner.labels = [ "native:host" ];
+      container.network = "host";
     };
+    # LoadCredential reads these as root, so root-only runtime files are fine.
+    secrets.server.connections.default = {
+      uuid = "/run/forgejo/forgejo-runner-uuid";
+      token_url = "/run/forgejo/forgejo-runner-token";
+    };
+    hostPackages = with pkgs; [
+      bash
+      coreutils
+      curl
+      gawk
+      gitMinimal
+      gnused
+      nodejs
+      wget
+      nix
+    ];
   };
 
-  nix.settings.allowed-users = [ "gitea-runner" ];
-  nix.settings.trusted-users = [ "gitea-runner" ];
+  # The runner's host jobs invoke nix. Its service uses DynamicUser, so the
+  # generated user name matches the unit name.
+  nix.settings.allowed-users = [ "forgejo-runner-local" ];
+  nix.settings.trusted-users = [ "forgejo-runner-local" ];
 
-  # automatically get registration token from forgejo
-  systemd.services.forgejo.postStart = lib.mkBefore ''
-    ${pkgs.bash}/bin/bash -c '(while ! ${pkgs.netcat-openbsd}/bin/nc -z -U ${forgejoCfg.settings.server.HTTP_ADDR}; do echo "Waiting for unix ${forgejoCfg.settings.server.HTTP_ADDR} to open..."; sleep 2; done); sleep 2'
-    actions="${lib.getExe config.services.forgejo.package} actions"
-    echo -n TOKEN= > /run/forgejo/forgejo-runner-token
-    $actions generate-runner-token >> /run/forgejo/forgejo-runner-token
-  '';
-
-  systemd.services.gitea-runner-local.serviceConfig = {
-    EnvironmentFile = [ "/run/forgejo/forgejo-runner-token" ];
-    # shell steps run here; nix builds themselves land in nix-builds.slice
-    # via the daemon
-    Slice = "nix-builds.slice";
+  # Offline registration: keep one stable uuid/secret pair across restarts.
+  # forgejo-cli actions register is idempotent for the same secret.
+  systemd.services.forgejo = {
+    # postStart runs as the forgejo user under ProtectSystem=strict, so it
+    # cannot create the directory itself; systemd owns creation and chown.
+    serviceConfig = {
+      StateDirectory = "forgejo-runner-registration";
+      StateDirectoryMode = "0700";
+    };
+    postStart = lib.mkBefore ''
+      set -eu
+      ${pkgs.bash}/bin/bash -c '(while ! ${pkgs.netcat-openbsd}/bin/nc -z -U ${forgejoCfg.settings.server.HTTP_ADDR}; do echo "Waiting for unix ${forgejoCfg.settings.server.HTTP_ADDR} to open..."; sleep 2; done); sleep 2'
+      if [ ! -s ${registrationDir}/secret ]; then
+        ${forgejo} forgejo-cli actions generate-secret > ${registrationDir}/secret
+        ${pkgs.coreutils}/bin/chmod 0600 ${registrationDir}/secret
+      fi
+      ${forgejo} forgejo-cli actions register \
+        --secret-file ${registrationDir}/secret \
+        --name ${lib.escapeShellArg config.networking.hostName} > ${registrationDir}/uuid.tmp
+      # Only replace the stable uuid once registration succeeded.
+      ${pkgs.coreutils}/bin/mv -f ${registrationDir}/uuid.tmp ${registrationDir}/uuid
+      ${pkgs.coreutils}/bin/install -m 0600 ${registrationDir}/secret /run/forgejo/forgejo-runner-token
+      ${pkgs.coreutils}/bin/install -m 0600 ${registrationDir}/uuid /run/forgejo/forgejo-runner-uuid
+    '';
   };
 
-  systemd.services.gitea-runner-local.wants = [ "forgejo.service" ];
-  systemd.services.gitea-runner-local.after = [ "forgejo.service" ];
+  systemd.services."forgejo-runner-local" = {
+    wants = [ "forgejo.service" ];
+    after = [ "forgejo.service" ];
+    # host jobs run nix builds through the daemon, keep them in the build slice
+    serviceConfig.Slice = "nix-builds.slice";
+  };
 }

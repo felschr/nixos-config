@@ -12,7 +12,6 @@
 
   systemd.services.nix-daemon.serviceConfig.Slice = "nix-builds.slice";
   systemd.services.nixos-upgrade.serviceConfig.Slice = "nix-builds.slice";
-  systemd.services.gitea-runner-local.serviceConfig.Slice = "nix-builds.slice";
 
   # oomd is enabled by default but watches no slice, so it never acts; this
   # catches hogs outside nix-builds.slice (restic, jellyfin, paperless, ...)

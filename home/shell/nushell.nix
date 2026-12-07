@@ -23,6 +23,8 @@ in
   programs.nushell = {
     enable = true;
     package = pkgs.unstable.nushell;
+    # keep the legacy default (home.stateVersion is 25.05)
+    loadSessionVariables = false;
     configFile.text = ''
       $env.config = {
         edit_mode: "vi"

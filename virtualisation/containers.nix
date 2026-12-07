@@ -12,18 +12,21 @@
       runtime = "runsc";
     };
   };
-  virtualisation.containers.storage.settings = {
-    # defaults
-    storage = {
+  virtualisation.containers.storage = {
+    settings.storage = {
       driver = "overlay";
+      # SUB_UID_MAX: https://man7.org/linux/man-pages/man5/login.defs.5.html
+      options.auto-userns-max-size = 600100000;
+    };
+    # rootless podman must keep its own paths
+    rootful.settings.storage = {
       graphroot = "/var/lib/containers/storage";
       runroot = "/run/containers/storage";
     };
-
-    # SUB_UID_MAX: https://man7.org/linux/man-pages/man5/login.defs.5.html
-    storage.options.auto-userns-max-size = 600100000;
   };
-  virtualisation.containers.registries.search = [ "docker.io" ];
+  virtualisation.containers.registries.settings = {
+    unqualified-search-registries = [ "docker.io" ];
+  };
 
   # Increase sub{u,g}id range
   users.users."containers" = {

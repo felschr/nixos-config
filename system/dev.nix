@@ -6,7 +6,7 @@
   boot.binfmt.emulatedSystems = [
     "aarch64-linux"
     "riscv64-linux"
-    "wasm64-wasi"
-    "wasm32-wasi"
+    "wasm64-wasip1"
+    "wasm32-wasip1"
   ];
 }
