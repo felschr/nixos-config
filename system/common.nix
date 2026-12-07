@@ -12,11 +12,14 @@
     ./hardened.nix
   ];
 
+  environment.variables.EDITOR = "hx";
+
   environment.systemPackages = with pkgs; [
     wget
     curl
     openssl
     rage
     neovim
+    unstable.helix
   ];
 }

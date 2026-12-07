@@ -18,7 +18,7 @@
       # SUB_UID_MAX: https://man7.org/linux/man-pages/man5/login.defs.5.html
       options.auto-userns-max-size = 600100000;
     };
-    # rootless podman must keep its own paths
+    # rootful podman keeps its own graphroot/runroot
     rootful.settings.storage = {
       graphroot = "/var/lib/containers/storage";
       runroot = "/run/containers/storage";
