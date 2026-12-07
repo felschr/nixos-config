@@ -200,6 +200,7 @@ let
     dictionary-german
     proton-pass
     libredirect
+    web-clipper-obsidian
     zotero-connector
   ];
 in
