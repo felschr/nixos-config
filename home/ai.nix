@@ -732,9 +732,9 @@ in
       }
     ) ompExtensionSkills
     // lib.listToAttrs [
-      (packLink ".config/opencode/plugins/nono-sandbox.ts" "opencode/plugin/nono-sandbox.ts")
       (packLink ".agents/plugins/nono" "goose")
-      # nono links these itself; force so activation replaces its links
+      # nono links these itself; force so activation replaces real files too
+      (packLinkForce ".config/opencode/plugins/nono-sandbox.ts" "opencode/plugin/nono-sandbox.ts")
       (packLinkForce ".omp/agent/extensions/nono-sandbox" "omp/extensions/nono-sandbox")
       (packLinkForce ".omp/agent/skills/nono-sandbox" "omp/skills/nono-sandbox")
     ]
