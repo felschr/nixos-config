@@ -342,7 +342,9 @@ fn write_connection(config: &Config) -> Result<Connection, String> {
 fn session_directory(config: &Config, session_id: &str) -> Result<Option<String>, String> {
     let connection = read_connection(config)?;
     match connection.query_row(
-        "select directory from session_v2 where id = ?1 and time_archived is null",
+        // Archived sessions still need their own workspace: the mobile app
+        // and TUI load diff/log before they can restore one.
+        "select directory from session_v2 where id = ?1",
         [session_id],
         |row| row.get(0),
     ) {
