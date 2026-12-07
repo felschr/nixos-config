@@ -320,6 +320,17 @@ fn allowed_directory(config: &Config, value: &str) -> Option<PathBuf> {
         .then_some(path)
 }
 
+/// Mobile clients use the home directory as an unscoped location for global
+/// endpoints such as /api/form. Serve those from the default backend instead
+/// of rejecting a path that is intentionally outside the workspace list.
+fn location_directory(config: &Config, value: &str) -> Result<PathBuf, String> {
+    let home = fs::canonicalize(home()).unwrap_or_else(|_| home());
+    if fs::canonicalize(value).ok().as_deref() == Some(home.as_path()) {
+        return Ok(config.default_dir.clone());
+    }
+    allowed_directory(config, value).ok_or_else(|| format!("workspace is not allowed: {value}"))
+}
+
 fn read_connection(config: &Config) -> Result<Connection, String> {
     let connection = Connection::open_with_flags(
         &config.database,
@@ -1364,8 +1375,7 @@ fn handle(mut request: Request, state: Arc<State>) {
         if clean_path == "/api/session" && method == "POST" {
             if let Ok(value) = serde_json::from_slice::<Value>(&body) {
                 if let Some(value) = value["location"]["directory"].as_str() {
-                    directory = allowed_directory(config, value)
-                        .ok_or_else(|| format!("workspace is not allowed: {value}"))?;
+                    directory = location_directory(config, value)?;
                 }
             }
         } else if clean_path == "/api/experimental/automation" && method == "POST" {
@@ -1450,8 +1460,7 @@ fn handle(mut request: Request, state: Arc<State>) {
             });
             if let Some(header) = query_header {
                 let decoded = percent_decode(header.value.as_str());
-                directory = allowed_directory(config, &decoded)
-                    .ok_or_else(|| format!("workspace is not allowed: {decoded}"))?;
+                directory = location_directory(config, &decoded)?;
             } else if let Some(query) = path.split_once('?').map(|(_, query)| query) {
                 for pair in query.split('&') {
                     let value = pair
@@ -1459,8 +1468,7 @@ fn handle(mut request: Request, state: Arc<State>) {
                         .or_else(|| pair.strip_prefix("location[directory]="));
                     if let Some(value) = value {
                         let decoded = percent_decode(value);
-                        directory = allowed_directory(config, &decoded)
-                            .ok_or_else(|| format!("workspace is not allowed: {decoded}"))?;
+                        directory = location_directory(config, &decoded)?;
                     }
                 }
             }
