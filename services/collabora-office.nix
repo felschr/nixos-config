@@ -1,4 +1,4 @@
-{ config, ... }:
+{ pkgs, config, ... }:
 
 let
   cfg = config.services.collabora-online;
@@ -6,6 +6,7 @@ in
 {
   services.collabora-online = {
     enable = true;
+    package = pkgs.unstable.collabora-online;
     aliasGroups = [
       {
         host = "https://office.felschr.com";
