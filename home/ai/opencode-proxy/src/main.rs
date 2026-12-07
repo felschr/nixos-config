@@ -117,12 +117,17 @@ fn authorized(headers: &[Header], password: &str) -> bool {
 }
 
 fn read_password(config_file: &Path) -> String {
-    let text = fs::read_to_string(config_file).expect("cannot read opencode service config");
-    let value: Value = serde_json::from_str(&text).expect("invalid opencode service config");
-    value["password"]
-        .as_str()
-        .expect("missing service password")
-        .to_owned()
+    let text = fs::read_to_string(config_file).unwrap_or_default();
+    let mut value: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
+    if let Some(password) = value["password"].as_str() {
+        return password.to_owned();
+    }
+    // Hosts without an older OpenCode install have no service config yet.
+    // Sandboxed agents read this file, so keep it JSON with a 0600 mode.
+    let password = format!("{}{}", random_id(), random_id());
+    value["password"] = json!(password);
+    write_json_file(config_file, &value);
+    password
 }
 
 fn read_version(opencode: &str) -> String {
@@ -229,7 +234,7 @@ fn evict_stray(config: &Config) {
     }
 }
 
-fn write_registration(path: &Path, info: &Value) {
+fn write_json_file(path: &Path, info: &Value) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -261,7 +266,7 @@ fn registration_info(config: &Config) -> Value {
 /// Keep the CLI registration pointing at this proxy. A stray `serve --service`
 /// can otherwise overwrite it and capture subsequent launches.
 fn register(config: &Config) {
-    write_registration(&config.registration, &registration_info(config));
+    write_json_file(&config.registration, &registration_info(config));
 }
 
 fn registration_current(config: &Config) -> bool {
