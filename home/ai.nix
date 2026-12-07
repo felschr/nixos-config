@@ -115,7 +115,7 @@ let
   jevCli = pkgs.writeShellScriptBin "jev" ''
     set -euo pipefail
 
-    model="''${JEV_MODEL:-jev-1.13}"
+    model="''${JEV_MODEL:-opencode-go/jev-1.14}"
     auth="''${OPENCODE_AUTH:-$HOME/.local/share/opencode/auth.json}"
 
     if [ ! -f "$auth" ]; then
@@ -478,7 +478,7 @@ in
         package = "github:atvari-eu/opencode-decisions#11aff078de54154017998de8345418dee292bbee";
         options = {
           provider = "opencode";
-          model = "jev-1.13";
+          model = "opencode-go/jev-1.14";
           screen = {
             enabled = true;
             mode = "redact";
