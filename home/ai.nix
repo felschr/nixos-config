@@ -624,6 +624,8 @@ in
     ];
   };
 
+  xdg.configFile."opencode/cli.json".force = true;
+
   # The built-in `/review` in a fresh context. No `$ARGUMENTS` on purpose:
   # without the placeholder the argument is appended as a paragraph, which also
   # reads fine when none is given.
