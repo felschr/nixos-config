@@ -18,6 +18,26 @@ let
     url = "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf";
     hash = "sha256-y98/qdxQpBJJd5gPN9pPH6dksM/oANJ1zUPSbOKoGvQ=";
   };
+  laya421MQ8Model = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/Laya-GGUF/resolve/main/Laya-Q8_0.gguf";
+    hash = "sha256-rGpR/Xp5B7yd1h6F9+a5ifV6Y14iMqjwNF9cUcpss+o=";
+  };
+  kev08BQ8Model = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/Kev-0.8B-GGUF/resolve/main/Kev-0.8B-Q8_0.gguf";
+    hash = "sha256-JyePNOsyc7zupMBT3FDdYaUWHaIacYxKrN+P1YMHcdA=";
+  };
+  kev4BQ8Model = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/Kev-4B-GGUF/resolve/main/Kev-4B-Q8_0.gguf";
+    hash = "sha256-fC6+2QVgUiwoATidtIKsHcTDbYKPIB9gdMHWDkM5SNo=";
+  };
+  d1Omni2BQ8Model = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/d1-Omni-2B-GGUF/resolve/main/d1-Omni-2B-Q8_0.gguf";
+    hash = "sha256-I7fF6M79D3AwjaVeqN+i1i4Yna4BbLgbsQhBOfbcqnI=";
+  };
+  d1Omni2BQ8Mmproj = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/d1-Omni-2B-GGUF/resolve/main/mmproj-d1-Omni-2B-Q8_0.gguf";
+    hash = "sha256-3Ay0UiJspS0ENRq4BVrY0pkSbH5oFWsv5lHJ+92pqzA=";
+  };
 in
 {
   disabledModules = [
@@ -63,6 +83,31 @@ in
         [Inkling-2-Mini-IQ4_NL]
         model = ${inklingMiniIQ4Model}
         load-on-startup = false
+
+        ; decision models; llama.cpp exposes them via /v1/systemone
+        [Laya-421M]
+        model = ${laya421MQ8Model}
+        load-on-startup = false
+        ctx-size = 8192
+
+        [Kev-0.8B]
+        model = ${kev08BQ8Model}
+        load-on-startup = false
+        ctx-size = 262144
+
+        [Kev-4B]
+        model = ${kev4BQ8Model}
+        load-on-startup = false
+        ctx-size = 262144
+
+        ; the whole d1-omni prompt (state + up to 16 questions) is scored in one batch
+        [d1-Omni-2B]
+        model = ${d1Omni2BQ8Model}
+        mmproj = ${d1Omni2BQ8Mmproj}
+        load-on-startup = false
+        ctx-size = 128000
+        batch-size = 128000
+        ubatch-size = 128000
       '';
     };
   };

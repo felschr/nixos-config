@@ -467,6 +467,55 @@ in
         };
         limit.context = 1048576;
       };
+      models."Laya-421M" = {
+        name = "Laya 421M";
+        type = "decision";
+        package = "@opencode/ai/providers/openai-compatible/decisions";
+        capabilities = {
+          tools = false;
+          input = [ "text" ];
+          output = [ "text" ];
+        };
+        limit.context = 8192;
+      };
+      models."Kev-0.8B" = {
+        name = "Kev 0.8B";
+        type = "decision";
+        package = "@opencode/ai/providers/openai-compatible/decisions";
+        capabilities = {
+          tools = false;
+          input = [ "text" ];
+          output = [ "text" ];
+        };
+        limit.context = 262144;
+      };
+      models."Kev-4B" = {
+        name = "Kev 4B";
+        type = "decision";
+        package = "@opencode/ai/providers/openai-compatible/decisions";
+        capabilities = {
+          tools = false;
+          input = [ "text" ];
+          output = [ "text" ];
+        };
+        limit.context = 262144;
+      };
+      models."d1-Omni-2B" = {
+        name = "d1 Omni 2B";
+        type = "decision";
+        package = "@opencode/ai/providers/openai-compatible/decisions";
+        capabilities = {
+          tools = false;
+          input = [
+            "text"
+            "image"
+            "audio"
+            "video"
+          ];
+          output = [ "text" ];
+        };
+        limit.context = 128000;
+      };
     };
     # primary agents rest on the Auto entry, so jev routes each turn
     agents = {
