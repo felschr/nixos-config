@@ -65,7 +65,7 @@ in
 
   config = lib.mkIf (cfg.enable && exceptionsFile != null) {
     home.activation."${packageName}SiteDataExceptions" = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      $DRY_RUN_CMD ${syncScript}/bin/sync-${packageName}-site-data-exceptions
+      ${pkgs.coreutils}/bin/timeout 5 $DRY_RUN_CMD ${syncScript}/bin/sync-${packageName}-site-data-exceptions || true
     '';
   };
 }

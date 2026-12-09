@@ -192,8 +192,8 @@ def main [
         }
         $attempts += 1
         if $attempts < $max_attempts {
-          print $"sync failed, retrying in 2s: ($error_msg)"
-          sleep 2sec
+          print $"sync failed, retrying in 0.2s: ($error_msg)"
+          sleep 0.2sec
         } else {
           print $"(ansi yellow_bold)Skipping profile ($profile) after ($max_attempts) attempts: ($error_msg)(ansi reset)"
           print $"Close the browser and re-run the site data sync to apply pending changes."
