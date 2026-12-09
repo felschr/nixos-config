@@ -14,10 +14,6 @@ let
     url = "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q8_0.gguf";
     hash = "sha256-SQCOfMftrfFUyHSJBKie6G62kF0iCqxWj2t7kspqoMY=";
   };
-  inklingMiniIQ4Model = pkgs.fetchurl {
-    url = "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf";
-    hash = "sha256-y98/qdxQpBJJd5gPN9pPH6dksM/oANJ1zUPSbOKoGvQ=";
-  };
   laya421MQ8Model = pkgs.fetchurl {
     url = "https://huggingface.co/ggml-org/Laya-GGUF/resolve/main/Laya-Q8_0.gguf";
     hash = "sha256-rGpR/Xp5B7yd1h6F9+a5ifV6Y14iMqjwNF9cUcpss+o=";
@@ -87,10 +83,6 @@ in
         model = ${gemma4E4BQ8Model}
         load-on-startup = false
         ctx-size = 131072
-
-        [Inkling-2-Mini-IQ4_NL]
-        model = ${inklingMiniIQ4Model}
-        load-on-startup = false
 
         [LFM3-Omni-2B]
         model = ${lfm3Omni2BQ8Model}

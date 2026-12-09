@@ -458,15 +458,6 @@ in
         };
         limit.context = 131072;
       };
-      models."Inkling-2-Mini-IQ4_NL" = {
-        name = "Inkling 2 Mini (IQ4_NL)";
-        capabilities = {
-          tools = true;
-          input = [ "text" ];
-          output = [ "text" ];
-        };
-        limit.context = 1048576;
-      };
       models."Laya-421M" = {
         name = "Laya 421M";
         type = "decision";
