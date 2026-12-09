@@ -516,6 +516,22 @@ in
         };
         limit.context = 128000;
       };
+      models."LFM3-Omni-2B" = {
+        name = "LFM 3 Omni 2B";
+        capabilities = {
+          tools = true;
+          input = [
+            "text"
+            "image"
+            "audio"
+          ];
+          output = [
+            "text"
+            "reasoning"
+          ];
+        };
+        limit.context = 128000;
+      };
     };
     # primary agents rest on the Auto entry, so jev routes each turn
     agents = {

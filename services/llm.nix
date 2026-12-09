@@ -38,6 +38,14 @@ let
     url = "https://huggingface.co/ggml-org/d1-Omni-2B-GGUF/resolve/main/mmproj-d1-Omni-2B-Q8_0.gguf";
     hash = "sha256-3Ay0UiJspS0ENRq4BVrY0pkSbH5oFWsv5lHJ+92pqzA=";
   };
+  lfm3Omni2BQ8Model = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/LFM3-Omni-2B-GGUF/resolve/main/LFM3-Omni-2B-Q8_0.gguf";
+    hash = "sha256-QNJ7E+UAljRo8f0QmYY0ZKSl6PRoLpNPm+i1RkG4wMc=";
+  };
+  lfm3Omni2BQ8Mmproj = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/LFM3-Omni-2B-GGUF/resolve/main/mmproj-LFM3-Omni-2B-Q8_0.gguf";
+    hash = "sha256-J5+zEQrMbCCHYBb5JIcAbZVQf8ywaZsO8irhnMQXx54=";
+  };
 in
 {
   disabledModules = [
@@ -83,6 +91,12 @@ in
         [Inkling-2-Mini-IQ4_NL]
         model = ${inklingMiniIQ4Model}
         load-on-startup = false
+
+        [LFM3-Omni-2B]
+        model = ${lfm3Omni2BQ8Model}
+        mmproj = ${lfm3Omni2BQ8Mmproj}
+        load-on-startup = false
+        ctx-size = 128000
 
         ; decision models; llama.cpp exposes them via /v1/systemone
         [Laya-421M]
