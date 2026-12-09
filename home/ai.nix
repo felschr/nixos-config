@@ -418,7 +418,11 @@ in
   programs.opencode.enable = true;
   programs.opencode.package = opencode;
   programs.opencode.cli = {
-    tabs.mode = "off";
+    session.scrollbar = true;
+    attention = {
+      notifications = true;
+      sound = true;
+    };
   };
   # settings replaces ~/.config/opencode/opencode.json wholesale; update the plugin by bumping its pin
   programs.opencode.settings = {
