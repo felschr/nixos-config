@@ -544,7 +544,7 @@ in
     };
     plugins = [
       {
-        package = "github:atvari-eu/opencode-decisions#37df1ea4f8db1cae60b87fb5303eaad962e89d8d";
+        package = "github:atvari-eu/opencode-decisions#3556e31cdbc9d6035c2ab96d15e6325cfd6ebe56";
         options = {
           model = "opencode-go/jev-1.14";
           screen = {
