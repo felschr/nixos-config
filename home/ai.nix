@@ -244,50 +244,12 @@ let
     "/home/felschr/dev"
   ];
 
-  opencodeProxyBin = pkgs.rustPlatform.buildRustPackage {
-    pname = "opencode-proxy";
-    version = "0.1.0";
-    src = ./ai/opencode-proxy;
-    cargoLock.lockFile = ./ai/opencode-proxy/Cargo.lock;
-    buildInputs = [ pkgs.sqlite ];
-  };
-
-  # Fails until tailscaled has an IP so systemd retries; never widens the bind.
-  opencodeProxy = pkgs.writeShellScriptBin "opencode-proxy" ''
-    if [ "''${1-}" = pair ]; then
-      shift
-      exec ${opencode}/bin/opencode pair "$@"
+  # The old wrapper pulled the nono profile lazily for each backend. The
+  # module's sandboxInit runs once at startup, so keep the same check there.
+  nonoProfileInit = pkgs.writeShellScriptBin "opencode-proxy-nono-init" ''
+    if ! ${nono}/bin/nono profile list | ${pkgs.gnugrep}/bin/grep -q 'nolabs-ai/opencode'; then
+      exec ${nono}/bin/nono pull nolabs-ai/opencode --silent
     fi
-    ip="$(/run/current-system/sw/bin/tailscale ip -4 2>/dev/null || true)"
-    if [ -z "$ip" ]; then
-      echo "opencode-proxy: no tailnet IPv4 address yet, retrying" >&2
-      exit 1
-    fi
-    export OPENCODE_PROXY_HOST="$ip"
-    export OPENCODE_PROXY_OPENCODE="${opencodeBin}/bin/opencode"
-    export OPENCODE_PROXY_NONO="${nono}/bin/nono"
-    # Workspaces missing on this host are skipped; the first existing one is
-    # the default backend's cwd.
-    default_dir=""
-    allow=""
-    for dir in ${lib.concatStringsSep " " (map lib.escapeShellArg proxyWorkspaces)}; do
-      if [ -d "$dir" ]; then
-        if [ -z "$default_dir" ]; then
-          default_dir="$dir"
-        fi
-        allow="''${allow}''${dir}"$'\n'
-      fi
-    done
-    if [ -z "$default_dir" ]; then
-      echo "opencode-proxy: none of the workspaces exist" >&2
-      exit 1
-    fi
-    export OPENCODE_PROXY_DEFAULT_DIR="$default_dir"
-    export OPENCODE_PROXY_ALLOW="$allow"
-    # SQLite picks /var/tmp by default, which the nono profile cannot write;
-    # fork's batch inserts need a temp file there without this.
-    export SQLITE_TMPDIR=/tmp
-    exec ${opencodeProxyBin}/bin/opencode-proxy
   '';
   claude = mkNono "claude" "nolabs-ai/claude" "${llmAgents.claude-code}/bin/claude" [ ];
   goose = mkNono "goose" "nolabs-ai/goose" "${llmAgents.goose-cli}/bin/goose" [ ];
@@ -420,6 +382,7 @@ in
     ./modules/goose.nix
     ./modules/omp.nix
     ./ai/hex.nix
+    inputs.opencode-proxy.homeManagerModules.default
   ];
 
   programs.opencode.enable = true;
@@ -736,14 +699,22 @@ in
     skills.ignoredSkills = jevSkills;
   };
 
-  systemd.user.services.opencode-proxy = {
-    Unit.Description = "OpenCode proxy (workspace sandboxes)";
-    Service = {
-      ExecStart = "${opencodeProxy}/bin/opencode-proxy";
-      Restart = "on-failure";
-      RestartSec = 5;
-    };
-    Install.WantedBy = [ "default.target" ];
+  services.opencode-proxy = {
+    enable = true;
+    hostCommand = "/run/current-system/sw/bin/tailscale ip -4";
+    opencode = "${opencodeBin}/bin/opencode";
+    workspaces = proxyWorkspaces;
+    sandbox = [
+      "${nono}/bin/nono"
+      "run"
+      "--allow-cwd"
+      "--allow-file"
+      "/dev/ptmx"
+      "--profile"
+      "nolabs-ai/opencode"
+      "--"
+    ];
+    sandboxInit = [ "${nonoProfileInit}/bin/opencode-proxy-nono-init" ];
   };
 
   # The JSON files are symlinked on every host; each one's `host` field decides

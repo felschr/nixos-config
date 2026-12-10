@@ -473,6 +473,26 @@
         "type": "github"
       }
     },
+    "opencode-proxy": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796914554,
+        "narHash": "sha256-naR/cRrnFSVED9VwhPx1wwqYKFAPNKDhiSI0rr77+7Q=",
+        "owner": "atvari-eu",
+        "repo": "opencode-proxy",
+        "rev": "62b64b8b0f61bc8d01d545d514c74be1f9f41db5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "atvari-eu",
+        "repo": "opencode-proxy",
+        "type": "github"
+      }
+    },
     "openwrt-imagebuilder": {
       "inputs": {
         "flake-parts": "flake-parts_3",
@@ -533,6 +553,7 @@
         "nixpkgs": "nixpkgs_3",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "nvim-kitty-navigator": "nvim-kitty-navigator",
+        "opencode-proxy": "opencode-proxy",
         "openwrt-imagebuilder": "openwrt-imagebuilder",
         "pre-commit-hooks": "pre-commit-hooks"
       }

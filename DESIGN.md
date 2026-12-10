@@ -55,11 +55,12 @@ Things that took a long time to diagnose; don't rediscover them.
 
 ## OpenCode service proxy
 
-A single `opencode-proxy` unit is the service endpoint the app pairs with. It exposes the OpenCode service API but owns no sessions: it starts one
-nono-sandboxed `opencode serve` backend per workspace directory and forwards
-each request to the right one. The cwd of a backend is fixed when nono starts,
-so separate processes are required even though OpenCode itself can host
-several directories in one server.
+The proxy comes from `github:atvari-eu/opencode-proxy` and is configured in
+`home/ai.nix` through its home-manager module: one nono sandbox
+(`--allow-cwd --allow-file /dev/ptmx --profile nolabs-ai/opencode`) per
+workspace, the profile pulled lazily via `sandboxInit`, and the Tailscale
+IPv4 as bind address. Routing, backend lifecycle and the service registration
+are documented in that repository.
 
 `opencode` is a wrapper around the pinned CLI. Every command attaches to the
 proxy, and the wrapper refuses to run when the proxy unit is inactive. That
@@ -67,38 +68,13 @@ keeps a single server process owning each session, and prevents `Service.ensure`
 from spawning a bare `serve --service` that would overwrite the registration.
 The check happens before entering nono, which cannot reach the user bus.
 
-Routing facts the design depends on:
-
-- `POST /api/session` carries the workspace in the body as `location.directory`.
-  Other location-scoped calls use the `location[directory]` query parameter or
-  the `x-opencode-directory` header, with the server cwd as fallback. Android
-  sends the query form; web, TUI and CLI send the header.
-- After creation, session routes carry only the session ID. The proxy resolves
-  the directory from the shared OpenCode database (`session_v2`) on every
-  request, so sessions created before the proxy started or by another client
-  are picked up, and a session archived or deleted outside the app stops being
-  routed. There is no separate session map to persist.
-- There is no built-in multi-server router. `opencode machine` pairs remote
-  workers to one server, and Android can hold several independent servers, but
-  neither routes within one endpoint.
-
 New sessions may use `/etc/nixos` or `/home/felschr/dev`, including their
 subdirectories. Anything else is rejected, including a TUI launched in a
-directory outside that list. Backends are started on demand on
-loopback ports and live until the proxy stops; `OPENCODE_PASSWORD` supplies a
-password shared with the proxy, and session tokens are signed with that
-password, so a token issued by one backend is accepted by all of them.
+directory outside that list; widening the list widens what the sandboxes can
+reach.
 
-The proxy writes the local service registration (`id`, `url`, `pid`, `version`,
-`password`) and answers `GET /api/info` with its own pid and version, so
-`opencode pair` discovers it like any OpenCode service. Pairing and code
-redemption are forwarded to the default backend. The proxy binds the Tailscale
-IPv4 from `tailscale ip -4` and exits non-zero until one exists, so systemd's
-`Restart=on-failure` covers the boot race; it never widens the bind.
-
-Pair from a terminal with `opencode-proxy pair`, which delegates to
-`opencode pair`. Since every command attaches to the proxy, `/pair` inside a
-TUI pairs the proxy as well. The pairing link advertises the bound IP from
+Pair from a terminal with `opencode pair`. Since every command attaches to the
+proxy, `/pair` inside a TUI pairs the proxy as well. The pairing link advertises the bound IP from
 `/api/info`; pass `--url http://cmdframe.tail05275.ts.net:49374` to use the
 MagicDNS name instead. The Android app allows cleartext HTTP to `*.ts.net` and
 CGNAT addresses.

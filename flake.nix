@@ -86,6 +86,11 @@ rec {
     };
 
     llm-agents.url = "github:numtide/llm-agents.nix";
+
+    opencode-proxy = {
+      url = "github:atvari-eu/opencode-proxy";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
