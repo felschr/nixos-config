@@ -894,6 +894,9 @@ fn forward(
         };
         request = request.set(name.as_str(), value);
     }
+    // An uncompressed reply keeps its Content-Length; Hex 3.4.0's raw HTTP
+    // client cannot decode chunked bodies.
+    request = request.set("Accept-Encoding", "identity");
     if body.is_empty() {
         request.call()
     } else {
@@ -916,44 +919,50 @@ fn empty_response(status: u16) -> Response<Body> {
     response
 }
 
-/// Forwards a backend response as a hyper streaming body. The backend reader
-/// runs in `spawn_blocking`, so `ChannelWriter::blocking_send` is safe.
-fn stream_response(response: ureq::Response, method: &str) -> Outcome {
+/// Forwards a backend response as a buffered hyper body. Hyper sets
+/// Content-Length from a full body, so raw clients never see chunk framing.
+/// Event streams and WebSocket upgrades are handled before this path.
+fn buffered_response(response: ureq::Response, method: &str) -> Outcome {
     let status = response.status();
     let no_body = method == "HEAD" || (100..200).contains(&status) || status == 204 || status == 304;
     let mut headers = Vec::new();
     for name in response.headers_names() {
         let lower = name.to_ascii_lowercase();
-        if matches!(lower.as_str(), "connection" | "transfer-encoding")
-            || (no_body && lower == "content-length")
-        {
+        if matches!(
+            lower.as_str(),
+            "connection" | "transfer-encoding" | "content-length" | "content-encoding"
+        ) {
             continue;
         }
         if let Some(value) = response.header(&name) {
             headers.push((name, value.to_owned()));
         }
     }
-    let (mut out, receiver) = body_channel();
+    let mut bytes = Vec::new();
     if !no_body {
-        // Hyper adds chunk framing itself when there is no content-length.
-        thread::spawn(move || {
-            let mut reader = response.into_reader();
-            let mut buffer = [0u8; 4096];
-            loop {
-                let Ok(count) = reader.read(&mut buffer) else {
-                    break;
-                };
-                if count == 0 || out.write_all(&buffer[..count]).is_err() {
-                    break;
-                }
-            }
-        });
+        if let Err(error) = response.into_reader().read_to_end(&mut bytes) {
+            return Outcome::Response(json_response(
+                502,
+                json!({ "error": format!("backend read failed: {error}") }),
+            ));
+        }
     }
-    Outcome::Stream(StreamOutcome {
-        status,
-        headers,
-        receiver,
-    })
+    let length = bytes.len();
+    let mut out = Response::new(full_body(bytes));
+    *out.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    if !no_body {
+        out.headers_mut()
+            .insert("content-length", HeaderValue::from(length as u64));
+    }
+    for (name, value) in headers {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(&value),
+        ) {
+            out.headers_mut().insert(name, value);
+        }
+    }
+    Outcome::Response(out)
 }
 
 const EVENT_QUEUE: usize = 1024;
@@ -1425,7 +1434,7 @@ fn process(method: String, path: String, headers: HeaderMap, body: Vec<u8>, stat
         return relay_upgrade(port, &method, &path, &headers);
     }
     match forward(&method, port, &path, &headers, &body) {
-        Ok(response) => stream_response(response, &method),
+        Ok(response) => buffered_response(response, &method),
         Err(error) => Outcome::Response(json_response(
             400,
             json!({ "error": format!("backend request failed: {error}") }),
@@ -1873,6 +1882,43 @@ mod tests {
         .expect("event stream setup blocked")
         .unwrap();
         assert!(matches!(outcome, Outcome::Stream(_)));
+    }
+
+    #[test]
+    fn forwarded_responses_are_buffered_with_content_length() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let backend = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let count = socket.read(&mut buffer).unwrap();
+                if count == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..count]);
+            }
+            let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            assert!(request.contains("accept-encoding: identity"), "{request}");
+            let body = b"{\"data\":[]}";
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n",
+                body.len()
+            )
+            .unwrap();
+            socket.write_all(body).unwrap();
+            socket.write_all(b"\r\n0\r\n\r\n").unwrap();
+        });
+        let response = forward("GET", port, "/api/session", &HeaderMap::new(), &[]).unwrap();
+        backend.join().unwrap();
+        let Outcome::Response(response) = buffered_response(response, "GET") else {
+            panic!("forwarded response should be buffered");
+        };
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-length"], "11");
+        assert!(response.headers().get("transfer-encoding").is_none());
     }
 
     #[test]
