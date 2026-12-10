@@ -275,6 +275,29 @@
         "type": "github"
       }
     },
+    "hex": {
+      "inputs": {
+        "home-manager": [
+          "home-manager"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796864105,
+        "narHash": "sha256-llP2/YzwFVqUvesX5slhf+1BUnEuvU6JXPI0z8V+458=",
+        "owner": "anomalyco",
+        "repo": "hex",
+        "rev": "3dee9628b66c719e2685b529b6393981a20341ef",
+        "type": "github"
+      },
+      "original": {
+        "owner": "anomalyco",
+        "repo": "hex",
+        "type": "github"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -502,6 +525,7 @@
         "firefox-addons": "firefox-addons",
         "flake-parts": "flake-parts",
         "flake-utils": "flake-utils",
+        "hex": "hex",
         "home-manager": "home-manager",
         "llm-agents": "llm-agents",
         "matrix-appservices": "matrix-appservices",

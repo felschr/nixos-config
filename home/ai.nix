@@ -2,6 +2,7 @@
   pkgs,
   lib,
   inputs,
+  config,
   ...
 }:
 
@@ -98,6 +99,7 @@ let
     system-one = "${skillSources.atvari-skills}/skills/system-one";
     terranix = "${skillSources.nix-skills}/skills/terranix";
     typesafe-ai = "${skillSources.typesafe-skills}/skills/typesafe-ai";
+    hex-personal-commands = "${inputs.hex.outPath}/skills/hex-personal-commands";
   };
 
   # opencode (plugin) and omp (TypeSafeJudge) integrate jev natively, so only
@@ -413,6 +415,7 @@ in
   imports = [
     ./modules/goose.nix
     ./modules/omp.nix
+    ./ai/hex.nix
   ];
 
   programs.opencode.enable = true;
@@ -540,6 +543,15 @@ in
         enabled = false;
         type = "remote";
         url = "https://api.munito.ai/mcp/v1";
+      };
+      # read-only access to Hex dictations and meeting transcripts
+      hex = {
+        type = "local";
+        command = [
+          (lib.getExe config.programs.hex.package)
+          "mcp"
+        ];
+        enabled = true;
       };
     };
     plugins = [
