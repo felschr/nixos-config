@@ -229,6 +229,7 @@ let
       export GIT_CONFIG_COUNT=2
       export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
       export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
+      export SQLITE_TMPDIR=/tmp
       exec ${nono}/bin/nono run $nono_flags --profile nolabs-ai/opencode -- ${opencodeBin}/bin/opencode "$@"
     ''
     // {
@@ -283,6 +284,9 @@ let
     fi
     export OPENCODE_PROXY_DEFAULT_DIR="$default_dir"
     export OPENCODE_PROXY_ALLOW="$allow"
+    # SQLite picks /var/tmp by default, which the nono profile cannot write;
+    # fork's batch inserts need a temp file there without this.
+    export SQLITE_TMPDIR=/tmp
     exec ${opencodeProxyBin}/bin/opencode-proxy
   '';
   claude = mkNono "claude" "nolabs-ai/claude" "${llmAgents.claude-code}/bin/claude" [ ];
