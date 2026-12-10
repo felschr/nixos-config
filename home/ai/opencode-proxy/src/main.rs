@@ -1435,8 +1435,11 @@ fn process(method: String, path: String, headers: HeaderMap, body: Vec<u8>, stat
     }
     match forward(&method, port, &path, &headers, &body) {
         Ok(response) => buffered_response(response, &method),
+        // Keep the backend's own status and error body: clients can then show
+        // the real failure instead of a generic proxy error.
+        Err(ureq::Error::Status(_, response)) => buffered_response(response, &method),
         Err(error) => Outcome::Response(json_response(
-            400,
+            502,
             json!({ "error": format!("backend request failed: {error}") }),
         )),
     }
@@ -1919,6 +1922,33 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["content-length"], "11");
         assert!(response.headers().get("transfer-encoding").is_none());
+    }
+
+    #[tokio::test]
+    async fn backend_errors_keep_their_status_and_body() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let backend = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer);
+            socket
+                .write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\ncontent-length: 18\r\n\r\n{\"message\":\"boom\"}",
+                )
+                .unwrap();
+        });
+        let error = forward("GET", port, "/api/session", &HeaderMap::new(), &[]).unwrap_err();
+        let ureq::Error::Status(_, response) = error else {
+            panic!("expected a backend status error");
+        };
+        backend.join().unwrap();
+        let Outcome::Response(response) = buffered_response(response, "GET") else {
+            panic!("backend error should be buffered");
+        };
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], b"{\"message\":\"boom\"}");
     }
 
     #[test]
