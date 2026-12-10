@@ -1166,7 +1166,7 @@ fn respond_events(state: Arc<State>, path: &str) -> Outcome {
     if ports.is_empty() {
         return Outcome::Response(json_response(503, json!({ "error": "no backends running" })));
     }
-    let (mut out, receiver) = body_channel();
+    let (out, receiver) = body_channel();
     let (sender, fan_receiver) = mpsc::sync_channel(EVENT_QUEUE);
     let fan = Arc::new(EventFan {
         id: random_id(),
@@ -1187,6 +1187,26 @@ fn respond_events(state: Arc<State>, path: &str) -> Outcome {
         fan.track(port);
     }
 
+    // The pump must run in a separate blocking task: sending into a full body
+    // channel would otherwise deadlock the `spawn_blocking` task that is
+    // waiting to hand this response to hyper.
+    tokio::task::spawn_blocking(move || pump_events(fan, fan_receiver, out, state));
+    Outcome::Stream(StreamOutcome {
+        status: 200,
+        headers: vec![
+            ("content-type".into(), "text/event-stream".into()),
+            ("cache-control".into(), "no-cache".into()),
+        ],
+        receiver,
+    })
+}
+
+fn pump_events(
+    fan: Arc<EventFan>,
+    fan_receiver: mpsc::Receiver<Up>,
+    mut out: ChannelWriter,
+    state: Arc<State>,
+) {
     let mut visible: Option<String> = None;
     let started = Instant::now();
     loop {
@@ -1209,7 +1229,7 @@ fn respond_events(state: Arc<State>, path: &str) -> Outcome {
                     streams.insert(port, stream.clone());
                     let subscription = fan.subscription.lock().unwrap().clone();
                     if let Some((path, spaces)) = subscription {
-                        deliver_locked(&streams, &path, &spaces, &config.password);
+                        deliver_locked(&streams, &path, &spaces, &fan.config.password);
                     }
                 }
                 if visible.is_none() {
@@ -1261,14 +1281,6 @@ fn respond_events(state: Arc<State>, path: &str) -> Outcome {
     if let Some(stream) = visible {
         event_clients().lock().unwrap().remove(&stream);
     }
-    Outcome::Stream(StreamOutcome {
-        status: 200,
-        headers: vec![
-            ("content-type".into(), "text/event-stream".into()),
-            ("cache-control".into(), "no-cache".into()),
-        ],
-        receiver,
-    })
 }
 
 /// One upstream `/api/event` reader. The backend's own `server.connected`
@@ -1803,6 +1815,64 @@ mod tests {
         let mut reply = [0u8; 8];
         client.read_exact(&mut reply).await.unwrap();
         assert_eq!(&reply, b"echo:pin");
+    }
+
+    #[tokio::test]
+    async fn events_stream_returns_before_the_body_is_drained() {
+        // A backend that emits far more frames than the body channel holds:
+        // the pump must not block the task that hands the response to hyper.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer);
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n\
+                      data: {\"type\":\"server.connected\",\"data\":{\"stream\":\"s\"}}\r\n\r\n",
+                )
+                .unwrap();
+            for _ in 0..40 {
+                let _ = socket.write_all(
+                    b"data: {\"type\":\"session.updated\",\"data\":{\"stream\":\"s\"}}\r\n\r\n",
+                );
+            }
+            thread::sleep(Duration::from_millis(200));
+        });
+
+        let config = Arc::new(Config {
+            host: "127.0.0.1".into(),
+            port: 49374,
+            opencode: "opencode".into(),
+            nono: "nono".into(),
+            default_dir: PathBuf::from("/etc/nixos"),
+            allowed: vec![PathBuf::from("/etc/nixos")],
+            password: "pw".into(),
+            version: "2.4.6".into(),
+            url: "http://127.0.0.1:49374".into(),
+            database: PathBuf::from("/tmp/opencode/test.db"),
+            registration: PathBuf::from("/tmp/opencode/service.json"),
+            service_id: "test".into(),
+        });
+        let child = Command::new("sleep").arg("30").spawn().unwrap();
+        let state = Arc::new(State {
+            config,
+            backends: Mutex::new(HashMap::from([(
+                PathBuf::from("/etc/nixos"),
+                Backend { port, child },
+            )])),
+            spawning: Mutex::new(HashSet::new()),
+            next_port: AtomicU16::new(49400),
+        });
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::task::spawn_blocking(move || respond_events(state, "/api/event")),
+        )
+        .await
+        .expect("event stream setup blocked")
+        .unwrap();
+        assert!(matches!(outcome, Outcome::Stream(_)));
     }
 
     #[test]
