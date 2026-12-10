@@ -5,11 +5,17 @@ edition = "2021"
 
 [dependencies]
 base64 = "0.22"
+bytes = "1"
 hmac = "0.12"
+http-body = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
 notify = "8.2.0"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1"
 sha2 = "0.10"
-tiny_http = "0.12"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
 ureq = "2"
