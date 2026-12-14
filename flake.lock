@@ -480,11 +480,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796914554,
-        "narHash": "sha256-naR/cRrnFSVED9VwhPx1wwqYKFAPNKDhiSI0rr77+7Q=",
+        "lastModified": 1797279064,
+        "narHash": "sha256-WJ4DKtT5dnKLFUu4+WkJtGs9fS3GIQQStEPF6a1GwoA=",
         "owner": "atvari-eu",
         "repo": "opencode-proxy",
-        "rev": "62b64b8b0f61bc8d01d545d514c74be1f9f41db5",
+        "rev": "09ffa867f6f95bc52cd9197cf10774bdfb7d253d",
         "type": "github"
       },
       "original": {
