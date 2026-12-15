@@ -10,12 +10,17 @@ let
   domain = forgejoCfg.settings.server.DOMAIN;
   forgejo = lib.getExe forgejoCfg.package;
   registrationDir = "/var/lib/forgejo-runner-registration";
+  uuidPlaceholder = "__FORGEJO_RUNNER_UUID__";
 in
 {
   services.forgejo-runner.instances.local = {
     enable = true;
     settings = {
-      server.connections.default.url = "https://${domain}";
+      server.connections.default = {
+        url = "https://${domain}";
+        # forgejo-runner 13.3.0 does not resolve `file:` URLs for uuid.
+        uuid = lib.mkForce uuidPlaceholder;
+      };
       runner.labels = [ "native:host" ];
       container.network = "host";
     };
@@ -71,7 +76,20 @@ in
   systemd.services."forgejo-runner-local" = {
     wants = [ "forgejo.service" ];
     after = [ "forgejo.service" ];
-    # host jobs run nix builds through the daemon, keep them in the build slice
-    serviceConfig.Slice = "nix-builds.slice";
+    serviceConfig = {
+      # host jobs run nix builds through the daemon, keep them in the build slice
+      Slice = "nix-builds.slice";
+      ExecStart = lib.mkForce (
+        toString (
+          pkgs.writeShellScript "forgejo-runner-local-start" ''
+            set -eu
+            umask 077
+            uuid=$(cat "$CREDENTIALS_DIRECTORY/server__connections__default__uuid")
+            sed "s|${uuidPlaceholder}|$uuid|" ${config.services.forgejo-runner.instances.local.configFile} > "$HOME/config.yaml"
+            exec ${lib.getExe config.services.forgejo-runner.package} daemon --config "$HOME/config.yaml"
+          ''
+        )
+      );
+    };
   };
 }
