@@ -65,6 +65,7 @@ in
   services.llama-cpp = {
     enable = true;
     package = lib.mkDefault pkgs.unstable.llama-cpp-vulkan;
+    openFirewall = true;
     settings = {
       host = "0.0.0.0";
       port = 8080;

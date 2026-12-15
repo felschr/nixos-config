@@ -67,6 +67,8 @@ in
       "todo"
       "local_todo"
       "shopping_list"
+      "llama_cpp"
+      "mcp_server"
     ];
     extraPackages =
       ps: with ps; [

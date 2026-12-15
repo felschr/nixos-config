@@ -453,6 +453,12 @@ in
         type = "remote";
         url = "https://api.munito.ai/mcp/v1";
       };
+      # device-control-only tools; needs `opencode mcp auth home-assistant`
+      home-assistant = {
+        enabled = false;
+        type = "remote";
+        url = "https://home.felschr.com/api/mcp/assist";
+      };
       # read-only access to Hex dictations and meeting transcripts
       hex = {
         type = "local";
