@@ -45,13 +45,6 @@ let
       rev = "afa8da942115f2961fdbfa80807ea0b232ff6c00";
       hash = "sha256-RW+30OFUYxNO/SqPJ/bmwAn965GOoxjeuKBMFBtESHE=";
     };
-    # typesafe-skills: TypeSafe AI skills for building with System One/Jev
-    typesafe-skills = pkgs.fetchFromGitHub {
-      owner = "typesafe-ai";
-      repo = "skills";
-      rev = "302eea662c54bca6730873fe245bec1d69ebc23d";
-      hash = "sha256-aQ7HheEFLarcil4jYIKn/FUIVOnw1JCoh0dYXZHTJ0E=";
-    };
   };
 
   # omp extensions for ~/.omp/agent/extensions/; omp rewrites legacy imports onto host-bundled copies
@@ -95,60 +88,9 @@ let
     ponytail = "${skillSources.ponytail}/skills/ponytail";
     seo = "${skillSources.web-quality-skills}/skills/seo";
     skill-creator = "${skillSources.anthropic-skills}/skills/skill-creator";
-    auto-system-one = "${skillSources.atvari-skills}/skills/auto-system-one";
-    system-one = "${skillSources.atvari-skills}/skills/system-one";
     terranix = "${skillSources.nix-skills}/skills/terranix";
-    typesafe-ai = "${skillSources.typesafe-skills}/skills/typesafe-ai";
     hex-personal-commands = "${inputs.hex.outPath}/skills/hex-personal-commands";
   };
-
-  # opencode (plugin) and omp (TypeSafeJudge) integrate jev natively, so only
-  # claude and goose load the skills
-  jevSkills = [
-    "system-one"
-    "auto-system-one"
-  ];
-
-  # Shared ~ root (goose & omp), without the jev skills
-  agentSkills = builtins.removeAttrs skills jevSkills;
-
-  # jev — System One endpoint client; key read from opencode's auth store at call
-  # time. Consumed by agents that load the system-one skill (claude, goose).
-  jevCli = pkgs.writeShellScriptBin "jev" ''
-    set -euo pipefail
-
-    model="''${JEV_MODEL:-opencode-go/jev-1.14}"
-    auth="''${OPENCODE_AUTH:-$HOME/.local/share/opencode/auth.json}"
-
-    if [ ! -f "$auth" ]; then
-      echo "jev: auth file not found: $auth (connect once via /connect)" >&2
-      exit 1
-    fi
-    key="$(jq -r '.opencode.key // empty' "$auth")"
-    if [ -z "$key" ]; then
-      echo "jev: no OpenCode Console key in $auth (run /connect once)" >&2
-      exit 1
-    fi
-
-    response="$(jq -c --arg m "$model" '.model //= $m' |
-      curl -sS --max-time 60 \
-        -H "Authorization: Bearer $key" \
-        -H 'Content-Type: application/json' \
-        --data-binary @- \
-        https://opencode.ai/inference/systemone/v1/systemone)"
-
-    if echo "$response" | jq -e '.error' >/dev/null 2>&1; then
-      echo "$response" | jq -r '"jev upstream error: \(.error.message // .error.type // "unknown")"' >&2
-      exit 1
-    fi
-    if echo "$response" | jq -e '.answers | type == "object"' >/dev/null 2>&1; then
-      echo "$response" | jq '{answers, usage}'
-    else
-      echo "$response" >&2
-      echo "jev: malformed System One response" >&2
-      exit 1
-    fi
-  '';
 in
 let
   # opencode permission entry shorthand: (perm "shell" "git push *" "ask")
@@ -668,8 +610,7 @@ in
     plus the blocking list.
   '';
 
-  # claude/goose load the jev skills; opencode (plugin) & omp (TypeSafeJudge) integrate jev natively, so they don't.
-  programs.opencode.skills = agentSkills // {
+  programs.opencode.skills = skills // {
     nono-sandbox =
       assert builtins.pathExists "${nonoPacks}/opencode/skills/nono-sandbox";
       "${nonoPacks}/opencode/skills/nono-sandbox";
@@ -694,9 +635,6 @@ in
     composer.shape = "box";
     statusLine.transparent = true;
     statusLine.separator = "slash";
-
-    # Safety net: omp also scans ~/.agents/skills.
-    skills.ignoredSkills = jevSkills;
   };
 
   services.opencode-proxy = {
@@ -761,15 +699,12 @@ in
     inputs.llm-agents.packages.${system}.agentsview
     inputs.llm-agents.packages.${system}.ck
     nono
-    jevCli
     pkgs.unstable.llama-cpp-rocm
   ];
 
   # goose/omp discover ~/.agents/skills; omp also scans its .omp/agent roots (linked below)
   home.file =
-    lib.mapAttrs' (
-      name: src: (lib.nameValuePair (".agents/skills/${name}") ({ source = src; }))
-    ) agentSkills
+    lib.mapAttrs' (name: src: (lib.nameValuePair (".agents/skills/${name}") ({ source = src; }))) skills
     // lib.mapAttrs' (
       name: src:
       lib.nameValuePair ".omp/agent/extensions/${name}.ts" {
