@@ -475,7 +475,6 @@ in
         options = {
           model = "opencode-go/jev-1.14";
           screen = {
-            enabled = true;
             mode = "redact";
             tools = [
               "webfetch"
@@ -483,11 +482,6 @@ in
               "mcp/*"
             ];
           };
-          scrub.enabled = true;
-          tools = true;
-          commands = true;
-          cache = true;
-          poolProvider = "opencode-go";
           # review turns route on the review question, never onto Auto's models
           agents.review = {
             criteria = "@review";
@@ -495,31 +489,14 @@ in
           };
           doneCheck.auto = true; # completion probe when the session goes idle
           compaction = {
-            enabled = true;
-            mode = "replace";
-            # compact at idle: jev passes are ~free, big prompts are not
+            # compact at idle: decision-model passes are ~free, big prompts are not
             auto.tokens = 200000;
           };
           approvals = {
-            # operator-asserted sandbox posture for jev calibration; must be true
+            # operator-asserted sandbox posture for decision-model calibration; must be true
             sandbox = "nono (landlock); workspace, /tmp and opencode/npm/claude state dirs writable; all outbound network allowed; runs unprivileged";
-            # heuristic approval gates before any jev calls
-            gates = {
-              secrets = true;
-              readonlyBypass = true;
-            };
-            minConfidence = {
-              approve = 0.5;
-              refuse = 0.7;
-            };
-            onGate = "deny";
-            onApprove = "allow";
-            onRefuse = "deny";
-            onNoVerdict = "allow";
-            onFail = "ask";
-            # the permissions object opts jev-assisted approvals in with plugin
-            # defaults (full delegation; bars until /jev-approval-stats calibration);
-            # `ask` entries pin must-prompt slices
+            # permissions pin policy slices the judge must not decide;
+            # `allow` entries skip the judge entirely, `ask` entries must prompt
             permissions = [
               # always allow
               (perm "external_directory" "*" "allow") # safe in nono sandbox
