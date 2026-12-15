@@ -56,6 +56,9 @@ in
       "sonos"
       "onvif"
       "reolink"
+      "brother"
+      "ipp"
+      "withings"
       "media_source"
       "alarm_control_panel"
       "assist_pipeline"
@@ -67,6 +70,7 @@ in
     extraPackages =
       ps: with ps; [
         pyqrcode
+        paho-mqtt # required by the alarmo custom component
 
         # HACS
         aiogithubapi
