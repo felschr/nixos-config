@@ -58,14 +58,8 @@
     "87.98.162.88" = [ "portcheck.transmissionbt.com" ];
   };
 
-  services.ollama = {
-    package = pkgs.unstable.ollama-rocm;
-    # gfx1031 not officially supported, gfx1030 is closest
-    rocmOverrideGfx = "10.3.0";
-  };
-
   services.llama-cpp.package = pkgs.unstable.llama-cpp-rocm;
-  # gfx1031 is not in ROCm's supported list; same override ollama uses
+  # gfx1031 is not in ROCm's supported list; without it inference falls back to CPU
   systemd.services.llama-cpp.serviceConfig.Environment = [ "HSA_OVERRIDE_GFX_VERSION=10.3.0" ];
 
   age.secrets.firefox-site-data-exceptions = {

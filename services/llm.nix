@@ -45,22 +45,14 @@ let
 in
 {
   disabledModules = [
-    "services/misc/ollama.nix"
     "services/misc/open-webui.nix"
     "services/misc/llama-cpp.nix"
   ];
 
   imports = [
-    "${inputs.nixpkgs-unstable}/nixos/modules/services/misc/ollama.nix"
     "${inputs.nixpkgs-unstable}/nixos/modules/services/misc/open-webui.nix"
     "${inputs.nixpkgs-unstable}/nixos/modules/services/misc/llama-cpp.nix"
   ];
-
-  services.ollama = {
-    enable = true;
-    package = lib.mkDefault pkgs.unstable.ollama-vulkan;
-    host = "0.0.0.0";
-  };
 
   services.llama-cpp = {
     enable = true;
@@ -126,7 +118,7 @@ in
     port = 11111;
     environment = {
       WEBUI_AUTH = "False";
-      OLLAMA_API_BASE_URL = "http://127.0.0.1:${toString config.services.ollama.port}";
+      OPENAI_API_BASE_URL = "http://127.0.0.1:${toString config.services.llama-cpp.settings.port}/v1";
     };
   };
 }

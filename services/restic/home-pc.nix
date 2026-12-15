@@ -35,7 +35,6 @@ in
       "/var/lib/lxcfs"
       "/var/lib/docker"
       "/var/lib/flatpak"
-      "/var/lib/ollama"
       "/var/lib/open-webui"
       "/var/lib/private/open-webui"
       "/home/*/Downloads"
