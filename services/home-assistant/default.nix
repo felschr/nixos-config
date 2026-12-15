@@ -79,6 +79,7 @@ in
       alarmo
       adaptive_lighting
       ingress
+      local_openai
     ];
     customLovelaceModules = with pkgs.unstable.home-assistant-custom-lovelace-modules; [
       auto-entities
