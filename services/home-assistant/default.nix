@@ -78,7 +78,7 @@ in
       adaptive_lighting
       ingress
     ];
-    customLovelaceModules = with pkgs.home-assistant-custom-lovelace-modules; [
+    customLovelaceModules = with pkgs.unstable.home-assistant-custom-lovelace-modules; [
       auto-entities
     ];
     config = {
