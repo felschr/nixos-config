@@ -6,7 +6,7 @@
       "en" = {
         enable = true;
         # see https://github.com/rhasspy/rhasspy3/blob/master/programs/tts/piper/script/download.py
-        voice = "en-gb-southern_english_female-low";
+        voice = "en_GB-cori-medium";
         uri = "tcp://0.0.0.0:10200";
         speaker = 0;
       };
@@ -18,7 +18,7 @@
       "en" = {
         enable = true;
         # see https://github.com/rhasspy/rhasspy3/blob/master/programs/asr/faster-whisper/script/download.py
-        model = "tiny-int8";
+        model = "auto";
         language = "en";
         uri = "tcp://0.0.0.0:10300";
         device = "cpu";
