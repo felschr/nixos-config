@@ -1,6 +1,7 @@
 {
   inputs,
   config,
+  lib,
   pkgs,
   ...
 }:
@@ -151,6 +152,9 @@ in
     "--advertise-tags=tag:felschr-com"
     "--advertise-connector"
   ];
+
+  # 510M ESP fits 5 ~58M initrds (10 do not)
+  boot.loader.systemd-boot.configurationLimit = lib.mkForce 5;
 
   # ssh root@hostname "echo "$(read -s pass; echo \'"$pass"\')" > /crypt-ramfs/passphrase"
   boot.initrd.availableKernelModules = [ "igb" ];
