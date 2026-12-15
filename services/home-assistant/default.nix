@@ -43,6 +43,7 @@ in
     });
     extraComponents = [
       "default_config"
+      "marketplace"
       "otp"
       "upnp"
       "zha"
@@ -71,9 +72,6 @@ in
       ps: with ps; [
         pyqrcode
         paho-mqtt # required by the alarmo custom component
-
-        # HACS
-        aiogithubapi
       ];
     customComponents = with pkgs.unstable.home-assistant-custom-components; [
       alarmo
@@ -101,11 +99,6 @@ in
         ];
       };
       default_config = { };
-      http = {
-        server_port = 8123;
-        use_x_forwarded_for = true;
-        trusted_proxies = [ "::1" ];
-      };
       "automation editor" = "!include automations.yaml";
       "scene editor" = "!include scenes.yaml";
       "script editor" = "!include scripts.yaml";
@@ -122,7 +115,6 @@ in
           ];
         };
       };
-      zha_toolkit = { };
       conversation = {
         intents = { };
       };
