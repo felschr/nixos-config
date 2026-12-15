@@ -106,9 +106,15 @@ in
   security.acme.certs."${host}" = {
     group = "caddy";
     dnsProvider = "cloudflare";
+    # port 53 is intercepted on this network (exit node/router), so lego's
+    # DNS-01 propagation checks see stale/refused answers; wait instead
+    dnsAuthoritativePropagationCheck = false;
     credentialFiles.CLOUDFLARE_DNS_API_TOKEN_FILE = config.age.secrets.cloudflare.path;
     reloadServices = [ "caddy.service" ];
   };
+  systemd.services."acme-order-renew-${host}".serviceConfig.Environment = [
+    "LEGO_DNS_PROPAGATION_WAIT=20s"
+  ];
 
   services.caddy.virtualHosts.${host} = {
     useACMEHost = host;
