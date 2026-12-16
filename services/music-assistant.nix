@@ -13,6 +13,10 @@
     ];
   };
 
+  # openFirewall only covers the 8097 stream port, not the 8095 web UI/API,
+  # so the UI and setup-flow callbacks stay reachable on the LAN address
+  networking.firewall.allowedTCPPorts = [ 8095 ];
+
   # DynamicUser implies ProtectSystem=strict, which leaves /tmp read-only, but
   # multi-file streams write their ffmpeg concat list there.
   systemd.services.music-assistant.serviceConfig.PrivateTmp = true;
