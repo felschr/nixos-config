@@ -66,6 +66,11 @@ in
       inputsToUpdateStr = lib.concatStringsSep " " inputsToUpdate;
     in
     ''
+      # Root cannot unlock the passphrase-protected SSH key, so fetch over HTTPS.
+      # Drop the previous update's flake.lock so the fast-forward merge applies.
+      git -C ${config.system.autoUpgrade.flake} checkout -- flake.lock
+      git -C ${config.system.autoUpgrade.flake} fetch https://git.felschr.com/felschr/nixos-config.git main
+      git -C ${config.system.autoUpgrade.flake} merge --ff-only FETCH_HEAD
       nix flake update ${inputsToUpdateStr} --flake ${config.system.autoUpgrade.flake}
     '';
 
