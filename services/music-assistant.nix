@@ -1,4 +1,4 @@
-{ ... }:
+{ pkgs, ... }:
 
 {
   services.music-assistant = {
@@ -25,9 +25,27 @@
   # so the UI and setup-flow callbacks stay reachable on the LAN address
   networking.firewall.allowedTCPPorts = [ 8095 ];
 
+  # Spotify's shared client ID is not included in nixpkgs builds, so use our own app.
+  systemd.services.music-assistant.environment.MASS_APP_VAR_SPOTIFY_CLIENT_ID =
+    "472d7f2d72724b4ebfeb9c3244d8ad75";
+
+  # Soloist renders into a private PulseAudio capture sink.
+  systemd.services.music-assistant.path = [ pkgs.pulseaudio ];
+  # PAVolumeController loads libpulse via ctypes.
+  systemd.services.music-assistant.environment.LD_LIBRARY_PATH = "${pkgs.libpulseaudio}/lib";
+
   # DynamicUser implies ProtectSystem=strict, which leaves /tmp read-only, but
   # multi-file streams write their ffmpeg concat list there.
-  systemd.services.music-assistant.serviceConfig.PrivateTmp = true;
+  systemd.services.music-assistant.serviceConfig = {
+    PrivateTmp = true;
+    ExecPaths = [ "/var/lib/music-assistant/soloist" ];
+    # Soloist starts a private PulseAudio daemon using a Unix socket.
+    RestrictAddressFamilies = [ "AF_UNIX" ];
+    SystemCallFilter = [
+      "capset"
+      "setresuid"
+    ];
+  };
 
   services.caddy.virtualHosts."music.felschr.com" = {
     extraConfig = ''
