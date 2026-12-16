@@ -133,11 +133,11 @@
       },
       "locked": {
         "dir": "pkgs/firefox-addons",
-        "lastModified": 1797319917,
-        "narHash": "sha256-TCsZly45EkQwpUHXwaXAt+CZhaoDAtOJtLdbufgAy1Q=",
+        "lastModified": 1797393774,
+        "narHash": "sha256-xtz9x3mjywhcX4xrBFyJ1epCOvvdkfM1u6Olt0640WY=",
         "owner": "rycee",
         "repo": "nur-expressions",
-        "rev": "d8d1ec35a248d1a213f286975672f309ae0fa462",
+        "rev": "c511df3cc6a723855fac753ef5e6f2a343fcef44",
         "type": "gitlab"
       },
       "original": {
@@ -285,11 +285,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797337018,
-        "narHash": "sha256-rcnEiP080WO6N1OpIlVaPZZ8cnC+UoQcmI4ghevjoo0=",
+        "lastModified": 1797437338,
+        "narHash": "sha256-q1Zoa4Ukdl3BiuXUj3frXH70r5a94DMmdpUAFBXxnNA=",
         "owner": "anomalyco",
         "repo": "hex",
-        "rev": "797bc8e6d1c9e5aaf302e1fdb2efa1311100f1c0",
+        "rev": "b8c538f81349583cc2b8ccc72a35692011a74c99",
         "type": "github"
       },
       "original": {
@@ -327,11 +327,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797345060,
-        "narHash": "sha256-ArqAq2Ja6u1/b2z9/UBzr/jKD0Os53QsfKOf2TpoWUU=",
+        "lastModified": 1797417168,
+        "narHash": "sha256-9rLlMG/7QfJX3/jfY4Pcw+LwRQSejqrda++hTE7+9to=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "ff454c7be1850e2c32742fb5613b39ebcd682166",
+        "rev": "95787d2e992a3d33f8908542d1dc873c72012e02",
         "type": "github"
       },
       "original": {
@@ -414,11 +414,11 @@
     },
     "nixpkgs-unstable": {
       "locked": {
-        "lastModified": 1797189117,
-        "narHash": "sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A=",
+        "lastModified": 1797333387,
+        "narHash": "sha256-9v7b6pvlx1WyNgmmyRbquy/NZUev21epOQBK3x6jFUM=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+        "rev": "0e38b80e89954d74990f056730ca713b6d95cdd6",
         "type": "github"
       },
       "original": {
@@ -443,11 +443,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1797243615,
-        "narHash": "sha256-cYyke1a3amlesLdu33moyhg7741pkxk5mSHfta6kYyo=",
+        "lastModified": 1797330049,
+        "narHash": "sha256-SLcNXthx/POOy9VnQ0bF5uYRz3e6WL+MZzaslFSGesA=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "58ac2f0e900fb9d4929b18f4e4c5864aeabeb978",
+        "rev": "1a164748c5d5451df848db85587cb879247d700a",
         "type": "github"
       },
       "original": {
@@ -502,11 +502,11 @@
         "systems": "systems_3"
       },
       "locked": {
-        "lastModified": 1797309827,
-        "narHash": "sha256-AqIW/TwmpaL9yHdM3/oPBHme0wrJUU8UpSQ+U8AdB5I=",
+        "lastModified": 1797392558,
+        "narHash": "sha256-b6TDQApDHty6yoxClUr4EUAKyfPu0RvBIa6XLmcARG4=",
         "owner": "astro",
         "repo": "nix-openwrt-imagebuilder",
-        "rev": "1e8a47ff3caffc329e8ba9196914af5d44a3a517",
+        "rev": "c9c9d6558c1c7383dfe89fea34a6e00afff269f4",
         "type": "github"
       },
       "original": {
