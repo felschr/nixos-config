@@ -6,7 +6,7 @@
       "en" = {
         enable = true;
         # see https://github.com/rhasspy/rhasspy3/blob/master/programs/tts/piper/script/download.py
-        voice = "en_GB-cori-medium";
+        voice = "en_US-amy-low";
         uri = "tcp://0.0.0.0:10200";
         speaker = 0;
       };
