@@ -69,6 +69,7 @@ in
       "shopping_list"
       "llama_cpp"
       "mcp_server"
+      "music_assistant"
     ];
     extraPackages =
       ps: with ps; [
