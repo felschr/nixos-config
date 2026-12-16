@@ -9,6 +9,7 @@
       "filesystem_local" # /media music library
       "jellyfin"
       "sonos"
+      "hass" # HA integration and the "Sign in with Home Assistant" login provider
     ];
   };
 
