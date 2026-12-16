@@ -127,7 +127,13 @@
       hostname = "home-server";
       profiles.system = {
         sshUser = "felschr";
-        sshOpts = [ "-t" ];
+        # accept-new: non-interactive deploys (agent/CI) have no TTY to answer
+        # the host key prompt; changed keys still fail as usual
+        sshOpts = [
+          "-t"
+          "-o"
+          "StrictHostKeyChecking=accept-new"
+        ];
         user = "root";
         path = inputs.deploy-rs.lib.x86_64-linux.activate.nixos self.nixosConfigurations.home-server;
         magicRollback = true;
