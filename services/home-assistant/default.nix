@@ -72,6 +72,7 @@ in
     ];
     extraPackages =
       ps: with ps; [
+        h2 # required by local_openai's HTTP/2 client
         pyqrcode
         paho-mqtt # required by the alarmo custom component
       ];
