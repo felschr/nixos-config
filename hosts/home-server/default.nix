@@ -39,6 +39,7 @@ in
     ../../services/samba/home-server.nix
     # ../../services/kodi.nix
     ../../services/jellyfin.nix
+    ../../services/music-assistant.nix
     ../../services/etebase.nix
     ../../services/wkd.nix
     ../../services/home-assistant
@@ -102,6 +103,7 @@ in
     "cloud.felschr.com"
     "office.felschr.com"
     "media.felschr.com"
+    "music.felschr.com"
     "photos.felschr.com"
     "books.felschr.com"
     "news.felschr.com"
