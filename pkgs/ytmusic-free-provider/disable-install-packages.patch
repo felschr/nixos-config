@@ -1,0 +1,29 @@
+--- a/ytmusic_free/__init__.py
++++ b/ytmusic_free/__init__.py
+@@ -84,7 +84,7 @@
+ from music_assistant_models.streamdetails import StreamDetails
+ 
+ from music_assistant.controllers.cache import use_cache
+-from music_assistant.helpers.util import infer_album_type, install_package, parse_title_and_version
++from music_assistant.helpers.util import infer_album_type, parse_title_and_version
+ from music_assistant.models.music_provider import MusicProvider
+ 
+ if TYPE_CHECKING:
+@@ -4500,16 +4500,7 @@
+         take browsing down with it (and the import checks below still stop a
+         genuinely absent package).
+         """
+-        for pkg in (MIN_YTDLP_REQUIREMENT, "ytmusicapi"):
+-            try:
+-                await install_package(pkg)
+-            except Exception as err:  # noqa: BLE001 - degrade to what's installed
+-                self.logger.warning(
+-                    "could not install or upgrade %s: %s. Continuing with "
+-                    "whatever is already installed.",
+-                    pkg,
+-                    err,
+-                )
++        # Dependencies are supplied by the Nix package; do not install at runtime.
+         try:
+             await asyncio.to_thread(importlib.import_module, "yt_dlp")
+         except ImportError as err:

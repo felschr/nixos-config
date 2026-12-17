@@ -14,7 +14,10 @@
           problems.handlers."flask-wtf".broken = "warn";
         };
       };
-      inherit (inputs.self.packages.${prev.stdenv.hostPlatform.system}) deconz;
+      inherit (inputs.self.packages.${prev.stdenv.hostPlatform.system})
+        deconz
+        ytmusic-free-provider
+        ;
       vimPlugins = prev.vimPlugins // final.callPackage ../pkgs/vim-plugins { inherit inputs; };
     };
     pkgsFor =

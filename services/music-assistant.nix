@@ -1,5 +1,41 @@
-{ pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
+let
+  cfg = config.services.music-assistant;
+  ma = pkgs.music-assistant;
+  sitePackages = ma.pythonPackages.python.sitePackages;
+
+  # Add the provider to a symlinked copy of Music Assistant's package tree.
+  # mass.py resolves __file__ to find the providers directory, so keep it a
+  # real file; everything else can link to the original store path.
+  maWithProvider = pkgs.runCommand "music-assistant-ytmusic-free" { } ''
+    src="${ma}/${sitePackages}/music_assistant"
+    dst="$out/${sitePackages}/music_assistant"
+    mkdir -p "$dst"
+    cp -rs "$src/." "$dst/"
+    chmod -R u+w "$dst"
+    rm "$dst/mass.py"
+    cp "$src/mass.py" "$dst/mass.py"
+    cp -r ${pkgs.ytmusic-free-provider}/share/ytmusic_free "$dst/providers/ytmusic_free"
+  '';
+
+  finalPackage = cfg.package.override { inherit (cfg) providers; };
+  providerPythonPath =
+    finalPackage.pythonPath
+    + ":"
+    + ma.pythonPackages.makePythonPath (
+      with ma.pythonPackages;
+      [
+        ytmusicapi
+        yt-dlp
+      ]
+    );
+in
 {
   services.music-assistant = {
     enable = true;
@@ -29,6 +65,10 @@
   systemd.services.music-assistant.environment.MASS_APP_VAR_SPOTIFY_CLIENT_ID =
     "472d7f2d72724b4ebfeb9c3244d8ad75";
 
+  systemd.services.music-assistant.environment.PYTHONPATH = lib.mkForce (
+    "${maWithProvider}/${sitePackages}:${providerPythonPath}"
+  );
+
   # Soloist renders into a private PulseAudio capture sink.
   systemd.services.music-assistant.path = [ pkgs.pulseaudio ];
   # PAVolumeController loads libpulse via ctypes.
@@ -44,6 +84,8 @@
     SystemCallFilter = [
       "capset"
       "setresuid"
+      # yt-dlp's Deno-based YouTube challenge solver needs JIT.
+      "@pkey"
     ];
   };
 

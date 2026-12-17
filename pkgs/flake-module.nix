@@ -5,6 +5,7 @@
     {
       packages = {
         deconz = pkgs.qt5.callPackage ./deconz { };
+        ytmusic-free-provider = pkgs.callPackage ./ytmusic-free-provider { };
       };
 
       apps = {
