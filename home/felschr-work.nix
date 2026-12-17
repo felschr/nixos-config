@@ -61,6 +61,7 @@ with pkgs;
 
     # entertainment
     celluloid
+    music-assistant-desktop
     spotify
 
     # ai

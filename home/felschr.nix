@@ -51,6 +51,7 @@
 
     # entertainment
     celluloid
+    music-assistant-desktop
     spot
     spotify
     unstable.calibre
