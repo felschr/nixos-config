@@ -281,6 +281,21 @@ in
           userinfo_signed_response_alg = "none";
         }
         {
+          id = "dawarich";
+          description = "Dawarich Location History";
+          public = true;
+          response_types = [ "code" ];
+          require_pkce = true;
+          pkce_challenge_method = "S256";
+          redirect_uris = [ "https://location.felschr.com/users/auth/openid_connect/callback" ];
+          scopes = [
+            "openid"
+            "email"
+            "profile"
+          ];
+          grant_types = [ "authorization_code" ];
+        }
+        {
           id = "jellyfin";
           description = "Jellyfin";
           secret = "$pbkdf2-sha512$310000$X7amOzLsURvZSwdLmSstlQ$/WK4lZ9KvEEuotOxUJkeTo0ZAa.rD7VVdkAPFcUQmr2WzkCXmXXJbYYy7vx0hc4nqLgBVeo8q/71R3rvfl9BFQ";

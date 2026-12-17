@@ -49,6 +49,7 @@ in
     ../../services/opencloud.nix
     ../../services/collabora-office.nix
     ../../services/calibre-web.nix
+    ../../services/dawarich.nix
   ];
 
   age.secrets.cloudflare.file = ../../secrets/cloudflare.age;
@@ -109,6 +110,7 @@ in
     "news.felschr.com"
     "etebase.felschr.com"
     "paperless.felschr.com"
+    "location.felschr.com"
   ];
 
   services.caddy = {
