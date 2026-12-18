@@ -7,7 +7,7 @@
 
 let
   cfg = config.services.music-assistant;
-  ma = pkgs.music-assistant;
+  ma = pkgs.unstable.music-assistant;
   sitePackages = ma.pythonPackages.python.sitePackages;
 
   # Add the provider to a symlinked copy of Music Assistant's package tree.
@@ -39,6 +39,7 @@ in
 {
   services.music-assistant = {
     enable = true;
+    package = ma;
     # players (and the browser web player) fetch audio from the 8097 stream port
     openFirewall = true;
     providers = [
