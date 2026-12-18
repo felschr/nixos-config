@@ -125,14 +125,15 @@ let
   mkNono =
     outName: profile: exe: extra:
     pkgs.writeShellScriptBin outName ''
-      nono_flags="--allow-cwd --allow-file /dev/ptmx"
+      # ~/.ssh stays hidden; only known_hosts is granted for host key verification.
+      nono_flags="--allow-cwd --allow-file /dev/ptmx --read-file $HOME/.ssh/known_hosts --bypass-protection $HOME/.ssh/known_hosts"
       while [ "$#" -gt 0 ]; do
         case "$1" in
           --nono-*) nono_flags="''${nono_flags} --''${1#--nono-}"; shift ;;
           *) break ;;
         esac
       done
-      # git cannot reach the signing key inside the sandbox (~/.ssh is hidden),
+      # git cannot reach the signing key inside the sandbox (~/.ssh keys are hidden),
       # so a signed commit fails closed. Default commits and tags to unsigned;
       # these act like `git -c`, so an explicit `git commit -S` still signs.
       export GIT_CONFIG_COUNT=2
@@ -160,14 +161,15 @@ let
         echo "opencode: opencode-proxy is not running; start it with: systemctl --user start opencode-proxy" >&2
         exit 1
       fi
-      nono_flags="--allow-cwd --allow-file /dev/ptmx"
+      # ~/.ssh stays hidden; only known_hosts is granted for host key verification.
+      nono_flags="--allow-cwd --allow-file /dev/ptmx --read-file $HOME/.ssh/known_hosts --bypass-protection $HOME/.ssh/known_hosts"
       while [ "$#" -gt 0 ]; do
         case "$1" in
           --nono-*) nono_flags="''${nono_flags} --''${1#--nono-}"; shift ;;
           *) break ;;
         esac
       done
-      # ~/.ssh is hidden in the sandbox; these act like git -c, so -S still signs.
+      # ~/.ssh keys are hidden in the sandbox; these act like git -c, so -S still signs.
       export GIT_CONFIG_COUNT=2
       export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
       export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
@@ -636,6 +638,10 @@ in
       "--allow-cwd"
       "--allow-file"
       "/dev/ptmx"
+      "--read-file"
+      "${config.home.homeDirectory}/.ssh/known_hosts"
+      "--bypass-protection"
+      "${config.home.homeDirectory}/.ssh/known_hosts"
       "--profile"
       "nolabs-ai/opencode"
       "--"
