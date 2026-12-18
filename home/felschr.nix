@@ -51,7 +51,7 @@
 
     # entertainment
     celluloid
-    music-assistant-desktop
+    unstable.music-assistant-desktop
     spot
     spotify
     unstable.calibre

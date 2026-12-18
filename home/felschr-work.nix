@@ -61,7 +61,7 @@ with pkgs;
 
     # entertainment
     celluloid
-    music-assistant-desktop
+    unstable.music-assistant-desktop
     spotify
 
     # ai
