@@ -16,5 +16,12 @@ in
     enable = true;
     package = brushBash;
     inherit shellAliases;
+    historyControl = [ "ignoredups" ];
   };
+
+  # Replaces zsh-syntax-highlighting; brush's history hints are on by default.
+  xdg.configFile."brush/config.toml".text = ''
+    [ui]
+    syntax-highlighting = true
+  '';
 }
