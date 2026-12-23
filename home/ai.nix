@@ -534,6 +534,8 @@ in
   };
 
   xdg.configFile."opencode/cli.json".force = true;
+  # settings are generated wholesale; overwrite opencode's own writes on switch
+  xdg.configFile."opencode/opencode.json".force = true;
 
   # The built-in `/review` in a fresh context. No `$ARGUMENTS` on purpose:
   # without the placeholder the argument is appended as a paragraph, which also
