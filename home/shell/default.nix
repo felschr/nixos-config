@@ -2,7 +2,7 @@
 
 {
   imports = [
-    ./bash.nix
+    ./brush.nix
     ./zsh.nix
     ./nushell.nix
     ./starship.nix
