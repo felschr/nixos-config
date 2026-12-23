@@ -473,9 +473,8 @@ in
     };
     plugins = [
       {
-        package = "github:atvari-eu/opencode-decisions#c42aa9b1eb876ed316c701fe641af1e0d4ae9432";
+        package = "github:atvari-eu/opencode-decisions#37de07ca753a48f160f7b957f508b3168784107b";
         options = {
-          model = "opencode-go/jev-1.14";
           # keep the plan-external and third-party catalog out of Auto's pool
           poolProviders = [
             "opencode"
