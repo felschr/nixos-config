@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ config, lib, ... }:
 
 let
   left = "h";
@@ -20,9 +20,20 @@ in
       favorite-apps = [
         "org.gnome.Nautilus.desktop"
         "mullvad-browser.desktop"
+        "mullvad-browser-work.desktop"
         "obsidian.desktop"
+        "Music Assistant.desktop"
         "pocket-casts.desktop"
-      ];
+        "element-desktop.desktop"
+      ]
+      ++ lib.optional (lib.attrByPath [
+        "programs"
+        "element"
+        "profiles"
+        "work"
+        "enable"
+      ] false config) "element-work.desktop"
+      ++ [ "signal.desktop" ];
     };
     "org/gnome/shell/extensions/pop-shell" = {
       tile-by-default = true;
