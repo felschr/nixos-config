@@ -48,11 +48,16 @@ in
 
   # Most Calibre-Web settings live in app.db, including the Kobo sync switch and
   # the external port used for generated Kobo URLs when proxy headers are absent.
-  systemd.services.calibre-web.serviceConfig.ExecStartPre = [
-    (pkgs.writeShellScript "calibre-web-kobo-settings" ''
-      ${pkgs.sqlite}/bin/sqlite3 ${appDb} "update settings set config_kobo_sync = 1, config_external_port = 443"
-    '')
-  ];
+  systemd.services.calibre-web.serviceConfig = {
+    ExecStartPre = [
+      (pkgs.writeShellScript "calibre-web-kobo-settings" ''
+        ${pkgs.sqlite}/bin/sqlite3 ${appDb} "update settings set config_kobo_sync = 1, config_external_port = 443"
+      '')
+    ];
+    # calibre's conversion workers call os.nice(), which hits the ~@resources
+    # seccomp deny list; return EPERM instead of killing them with SIGSYS.
+    SystemCallErrorNumber = "EPERM";
+  };
 
   services.caddy.virtualHosts."books.felschr.com" = {
     extraConfig = ''
