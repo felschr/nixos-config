@@ -1,0 +1,18 @@
+--- a/custom_components/local_openai/__init__.py
++++ b/custom_components/local_openai/__init__.py
+@@ -274,6 +274,7 @@
+         http_client=get_async_client(hass, alpn_protocols=SSL_ALPN_HTTP11_HTTP2),
+         default_headers=custom_headers,
+     )
++    entry.runtime_data = client
+ 
+     # Cache current platform data which gets added to each request (caching done by library)
+     _ = await hass.async_add_executor_job(client.platform_headers)
+@@ -291,7 +292,6 @@
+     except OpenAIError as err:
+         raise ConfigEntryNotReady(err) from err
+ 
+-    entry.runtime_data = client
+ 
+     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+ 

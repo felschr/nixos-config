@@ -13,6 +13,12 @@ let
     zigbee = "/dev/serial/by-id/usb-ITEAD_SONOFF_Zigbee_3.0_USB_Dongle_Plus_V2_20231009144806-if00";
     thread = "/dev/serial/by-id/usb-ITEAD_SONOFF_Zigbee_3.0_USB_Dongle_Plus_V2_20231009150648-if00";
   };
+
+  # local_openai 1.18.0 only sets entry.runtime_data after its startup models
+  # probe succeeds; config flows then crash when the local endpoint is down.
+  localOpenai = pkgs.unstable.home-assistant-custom-components.local_openai.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./patches/local_openai-runtime-data.patch ];
+  });
 in
 {
   disabledModules = [ "services/home-automation/home-assistant.nix" ];
@@ -81,7 +87,7 @@ in
       alarmo
       adaptive_lighting
       ingress
-      local_openai
+      localOpenai
     ];
     customLovelaceModules = with pkgs.unstable.home-assistant-custom-lovelace-modules; [
       auto-entities
