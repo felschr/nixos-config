@@ -61,6 +61,8 @@ in
       "tunein" # TuneIn Radio
       # players
       "sonos"
+      "airplay"
+      "roku_media_assistant" # Media Assistant (Roku)
       "hass" # HA integration and the "Sign in with Home Assistant" login provider
     ];
   };
