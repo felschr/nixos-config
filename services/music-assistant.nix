@@ -88,12 +88,18 @@ in
     ExecPaths = [ "/var/lib/music-assistant/soloist" ];
     # Soloist starts a private PulseAudio daemon using a Unix socket.
     RestrictAddressFamilies = [ "AF_UNIX" ];
-    SystemCallFilter = [
-      "capset"
-      "setresuid"
+    # Spotify Soloist's private PulseAudio daemon calls pa_drop_root() at
+    # startup and aborts (SIGABRT) if setresuid/capset fail, so allow
+    # @privileged too; the empty CapabilityBoundingSet and DynamicUser still
+    # restrict what those calls can do.
+    SystemCallFilter = lib.mkForce [
+      "@system-service"
+      "@privileged"
       # yt-dlp's Deno-based YouTube challenge solver needs JIT.
       "@pkey"
+      "mbind"
     ];
+    SystemCallErrorNumber = "EPERM";
   };
 
   services.caddy.virtualHosts."music.felschr.com" = {
