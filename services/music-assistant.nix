@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   ...
@@ -37,6 +38,12 @@ let
     );
 in
 {
+  disabledModules = [ "services/audio/music-assistant.nix" ];
+
+  imports = [
+    "${inputs.nixpkgs-unstable}/nixos/modules/services/audio/music-assistant.nix"
+  ];
+
   services.music-assistant = {
     enable = true;
     package = ma;
@@ -50,7 +57,6 @@ in
       "audible"
       "pocketcasts"
       "ard_audiothek" # ARD Sounds
-      "bbc_sounds" # nixpkgs lacks the auntie-sounds dep, so this one cannot load
       "soundcloud"
       # players
       "sonos"
