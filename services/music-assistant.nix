@@ -58,6 +58,7 @@ in
       "pocketcasts"
       "ard_audiothek" # ARD Sounds
       "soundcloud"
+      "tunein" # TuneIn Radio
       # players
       "sonos"
       "hass" # HA integration and the "Sign in with Home Assistant" login provider
